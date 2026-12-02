@@ -1,11 +1,30 @@
-# PANDUAN STANDAR PRODUKSI (PRODUCTION RULES V6 — CINEMATIC 3D PBR + PARALLAX + FAIL-CLOSED VISION QA)
+# PANDUAN STANDAR PRODUKSI (PRODUCTION RULES V7.2 — PRO V7 LAYERED 3D, MULTI-VOICE DIALOGUE LIP-SYNC & AERIAL-TO-CLOSEUP)
 ## Repository: Kok Iso Yo? Studio (`remotion_engine_acc`)
 
-Dokumen ini adalah aturan produksi dan **standar editorial + visual resmi** yang **WAJIB dibaca dan dipatuhi** pada setiap episode baru agar kualitas **selalu sinematik, realistis, cerah, ber-parallax, bebas gaya Roblox, dan 0 bug visual**. Seluruh produksi Shorts *Kok Iso Yo?* mengacu pada:
-- **Visual Style Guide V6:** `docs/VISUAL_STYLE_GUIDE.md`
+Dokumen ini adalah aturan produksi dan **standar editorial + visual resmi** yang **WAJIB dibaca dan dipatuhi** pada setiap episode baru agar kualitas **selalu sinematik, berlapis, konsisten suara narator, punya dialog hidup ber-lip-sync, dan 0 bug visual**. Seluruh produksi Shorts *Kok Iso Yo?* mengacu pada:
+- **Skill Utama Hemat Token:** `.agy/skills/kokisoyo-pro-v7/SKILL.md` & `references/api-cheatsheet.md`
+- **Visual Style Guide:** `docs/VISUAL_STYLE_GUIDE.md`
 - **Arsitektur Audio & TTS:** `docs/TTS_ARCHITECTURE.md`
-- **Engine 3D Sinematik V6:** `src/shared/doc3d/StageDoc3D.tsx` (IBL `PMREMGenerator` + `EffectComposer` Bloom/ACES/Grade/DOF), `src/shared/doc3d/cinematicRealism.ts` (`frameHeroSafe9x16` smooth parallax), dan `src/shared/doc3d/realWorldAssets.ts` (smooth Pixar-lite `CapsuleGeometry` humans, reflective curtain-wall buildings, beveled aerodynamic cars)
-- **Gerbang Vision QA Fail-Closed:** `services/automation/visionQaGate.mjs` (inspeksi multimodal otomatis atas `grid_check_1.jpg` sebelum render 1080p)
+- **Engine 3D Sinematik V7:** `src/shared/doc3d/StageDoc3D.tsx` (`ShortsSafeLabel` + `hookTitle`), `src/shared/doc3d/cinematicRealism.ts` (`smootherstep`, `interpolateCameraPose`, `applyCameraSightlineGuard`), dan `src/shared/doc3d/realWorldAssets.ts` (`createLayeredEngineeringBackdrop`, `createDetailedTruck`, `createArticulatedTowerCrane`, `animateExpressivePerson`, `animateWorkerAction`)
+- **Task Router 2-Worker:** `services/ai-gateway/delegatedWorker.mjs` (`AGYBridge Hydrogen` untuk teks/naskah/dialog/metadata + `Antigravity Neon` untuk 3D/visual/review)
+
+---
+
+## A0. ATURAN BARU WAJIB PRO V7.2 (TARGET 25K+ VIEWS & IDENTITAS CHANNEL)
+
+1. **Suara Narator Brand WAJIB Konsisten (`Puck`):**
+   - Narator utama *Kok Iso Yo?* WAJIB selalu menggunakan suara Google AI Studio Gemini TTS **`Puck`** (`TTS_FINAL_PROVIDER=gemini_tts`, `GEMINI_TTS_VOICE=Puck`, rotasi multi-key di `.env`) di **setiap episode** agar penonton langsung mengenali ciri khas suara channel.
+2. **Sisipan Dialog Singkat Multi-Suara + Lip-Sync Mulut Nyata (`synth_dialogue.mjs`):**
+   - Episode edukasi sangat dianjurkan menyisipkan **1 mini-dialog hidup (2 giliran, ~8–11 detik)** tepat setelah hook pembuka: misal karakter warga/penanya (suara cewek **`Aoede`** atau cowok **`Fenrir`**) bertanya ke mandor/insinyur/ahli (suara berwibawa **`Charon`**), lalu dijawab singkat dan dilanjutkan kembali oleh Narator **`Puck`**.
+   - Mulut (`rig.face.mouth`) karakter yang berbicara **WAJIB bergerak nyata (audio-driven lip-sync dari amplop amplitudo WAV masing-masing pembicara)** dan tertutup rapi saat giliran karakter lain atau narator berbicara.
+3. **Bukaan Sudut Pandang Luas/Atas (Aerial / High Establishing) → Zoom-In Detail:**
+   - **Shot S01 (detik 0–3)** WAJIB membuka dari **sudut pandang kejauhan / tinggi (aerial / wide establishing)** yang menampilkan seluruh lingkungan proyek/kota/kendaraan/struktur secara utuh sehingga penonton langsung paham topik dan skalanya dalam 1 detik pertama.
+   - **Shot S02+** kemudian menukik/zoom-in halus (`smootherstep`) mendekat ke karakter dialog di lokasi dan masuk ke cutaway mekanisme 3D detail, lalu di shot terakhir kembali naik ke sudut pandang aerial Frame 0 (loop mulus).
+4. **Sinkron 1:1 Narasi ke Aksi 3D (`sync_beats.py`):**
+   - Setiap benda & kata kerja yang diucapkan narator (truk melintas, crane mengangkat segmen, kerikil bulat bergeser, beton retak, hujan mengalir) WAJIB benar-benar dianimasikan di layar persis pada rentang frame kalimat tersebut.
+5. **Durasi Sweet Spot 40–48 Detik & Optimasi CPU VPS:**
+   - Target padat **40–48 detik (`105–135 kata`)** dengan ending melingkar tanpa outro/subscribe.
+   - Gunakan `<StageDoc3D cinematicPost={false} dofStrength={0} ...>` + **1 single `applyCinematicRig`** (di-tint untuk `golden_hour`) agar render tajam di HP & 2× lebih cepat di CPU VPS.
 
 ---
 

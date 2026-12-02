@@ -40,7 +40,7 @@ import {
                                     // Returns { group, slewPivot, trolley, hookGroup, setPose({ slewRad?, trolleyX?, hookDrop? }) } — attach hoisted payload to `hookGroup` at y=-2.85!
   createScaffoldingTower,           // ({ tiers?: 3, width?: 3.6, depth?: 1.5, tierHeight?: 2.1 })
   createConstructionEquipment,      // ("safety_barrier"|"cone_cluster"|"generator"|"tool_crate")
-  createArticulatedPerson,          // (role: "engineer"|"worker"|"inspector"|"civilian", { shirtColor? }) => ArticulatedPersonRig
+  createArticulatedPerson,          // (role: "engineer"|"worker"|"inspector"|"driver"|"pilot"|"citizen", { shirtColor? }) => ArticulatedPersonRig
   animateExpressivePerson,          // (rig, tSec, expr: "explaining"|"curious"|"thinking"|"happy"|"shocked", { walkSpeed?, gestureSide?, phaseOffset? })
   animateWorkerAction,              // (rig, tSec, action: "idle_breathing"|"inspecting_clipboard"|"operating_lever"|"walking_patrol"|"pointing_explaining", phaseOffset?)
   createReactionBubble,             // ("?"|"!", accentHex?: 0xffd426) => THREE.Group
