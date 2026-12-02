@@ -24,17 +24,21 @@ import { withEphemeralCloudflareMedia } from "./ephemeralMediaHost.mjs";
 export const DEFAULT_AUTOMATION_CONFIG = Object.freeze({
   autoProduceEnabled: true,
   autoPublishEnabled: true,
+  autoCleanupPublishedMedia: true,
   produceMode: "agy_custom", // "agy_custom" | "pipeline"
   maxStock: 10,
   resumeBelowStock: 5,
-  dailyPublishLimit: 1,
+  dailyPublishLimit: 3,
   utcOffsetHours: 7,
-  publishWindowStartHourLocal: 15,
+  publishWindowStartHourLocal: 8,
+  publishSlotsLocal: [11, 16, 20],
+  minPublishGapMinutes: 150,
   primeHourLocal: 19,
   primeMinuteLocal: 0,
   enableHumanJitter: true,
   minLeadMinutes: 45,
   minElevenLabsChars: 1400,
+  ttsFallbackProvider: "supertonic",
   agyModel: "gemini-4-neon-high",
   agyTimeoutMs: 18_000_000, // 5 hours max per episode (coding + 2-3h 1080p render)
 });
@@ -258,30 +262,90 @@ export function shouldProduceMore(state) {
   return { produce: true, reason: `stock_needed (ready=${readyCount}/${maxStock})`, readyCount };
 }
 
-export function canPublishToday(state, now = new Date()) {
+export function defaultEditorialNotes() {
+  return {
+    schemaVersion: "1.0.0",
+    blockedPublishSlugs: [],
+    evaluationNotes: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function getEditorialNotesPath(statePath) {
+  return path.join(path.dirname(statePath), "editorial_notes.json");
+}
+
+export function loadEditorialNotes(notesPath) {
+  if (!notesPath || !fs.existsSync(notesPath)) {
+    return defaultEditorialNotes();
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(notesPath, "utf8"));
+    return {
+      ...defaultEditorialNotes(),
+      ...raw,
+      blockedPublishSlugs: Array.isArray(raw.blockedPublishSlugs)
+        ? [...new Set(raw.blockedPublishSlugs.map((s) => sanitizeSlug(s)).filter(Boolean))]
+        : [],
+      evaluationNotes: Array.isArray(raw.evaluationNotes) ? raw.evaluationNotes : [],
+    };
+  } catch {
+    return defaultEditorialNotes();
+  }
+}
+
+export function saveEditorialNotes(notesPath, notes) {
+  fs.mkdirSync(path.dirname(notesPath), { recursive: true });
+  notes.updatedAt = new Date().toISOString();
+  atomicWriteFile(notesPath, JSON.stringify(notes, null, 2));
+}
+
+export function setStockItemStatus(state, { slug, status, reason = null }) {
+  const norm = sanitizeSlug(slug);
+  const item = (state.stock || []).find(
+    (s) => sanitizeSlug(s.slug) === norm || String(s.slug || "").toLowerCase() === String(slug || "").toLowerCase()
+  );
+  if (!item) {
+    return { ok: false, reason: `stock_not_found (${slug})` };
+  }
+  const prevStatus = item.status;
+  item.status = status;
+  if (reason !== null) {
+    item.skipReason = reason;
+  }
+  return { ok: true, slug: item.slug, prevStatus, status: item.status, item };
+}
+
+export function canPublishToday(state, now = new Date(), blockedSlugs = []) {
   const cfg = state.config || DEFAULT_AUTOMATION_CONFIG;
   if (!cfg.autoPublishEnabled) {
     return { publish: false, reason: "autoPublishEnabled=false" };
   }
-  const readyItems = (state.stock || []).filter((s) => s.status === "ready");
+  const blockedSet = new Set((blockedSlugs || []).map((s) => sanitizeSlug(s)));
+  const readyItems = (state.stock || []).filter(
+    (s) => s.status === "ready" && !blockedSet.has(sanitizeSlug(s.slug))
+  );
   if (readyItems.length === 0) {
     return { publish: false, reason: "no_ready_stock" };
   }
-  const local = getLocalDateParts(now, Number(cfg.utcOffsetHours ?? 7));
-  if (local.hour < Number(cfg.publishWindowStartHourLocal ?? 15)) {
+  const utcOffset = Number(cfg.utcOffsetHours ?? 7);
+  const local = getLocalDateParts(now, utcOffset);
+  const startHour = Number(cfg.publishWindowStartHourLocal ?? 8);
+  if (local.hour < startHour) {
     return {
       publish: false,
-      reason: `before_publish_window (localHour=${local.hour} < ${cfg.publishWindowStartHourLocal})`,
+      reason: `before_publish_window (localHour=${local.hour} < ${startHour})`,
     };
   }
 
-  const publishedToday = (state.publishedHistory || []).filter((h) => {
+  const publishedTodayList = (state.publishedHistory || []).filter((h) => {
     if (!h.publishedAt) return false;
-    const d = getLocalDateParts(new Date(h.publishedAt), Number(cfg.utcOffsetHours ?? 7));
+    const d = getLocalDateParts(new Date(h.publishedAt), utcOffset);
     return d.dateKey === local.dateKey;
-  }).length;
+  });
+  const publishedToday = publishedTodayList.length;
 
-  const limit = Number(cfg.dailyPublishLimit ?? 1);
+  const limit = Number(cfg.dailyPublishLimit ?? 3);
   if (publishedToday >= limit) {
     return {
       publish: false,
@@ -289,7 +353,22 @@ export function canPublishToday(state, now = new Date()) {
     };
   }
 
-  return { publish: true, nextItem: readyItems[0], dateKey: local.dateKey };
+  // Enforce spacing between uploads on the same day when dailyPublishLimit > 1 (avoids FB/IG burst spam)
+  const minGapMinutes = Number(cfg.minPublishGapMinutes ?? 150);
+  if (publishedToday > 0 && minGapMinutes > 0) {
+    const latestMs = Math.max(
+      ...publishedTodayList.map((h) => new Date(h.publishedAt).getTime()).filter(Number.isFinite)
+    );
+    const elapsedMin = Math.floor((now.getTime() - latestMs) / 60_000);
+    if (elapsedMin < minGapMinutes) {
+      return {
+        publish: false,
+        reason: `publish_cooldown (${elapsedMin}m < ${minGapMinutes}m gap; ${publishedToday}/${limit} today)`,
+      };
+    }
+  }
+
+  return { publish: true, nextItem: readyItems[0], dateKey: local.dateKey, publishedToday };
 }
 
 export function resolveConfiguredPlatforms(env = process.env) {
@@ -299,6 +378,89 @@ export function resolveConfiguredPlatforms(env = process.env) {
   if (readiness.facebook) platforms.push("facebook");
   if (readiness.instagram) platforms.push("instagram");
   return platforms.length > 0 ? platforms : ["youtube"];
+}
+
+const HEAVY_JOB_SUBDIRS = [
+  "proof_stills",
+  "proof_stills_v2",
+  "preview_stills",
+  "all_shots_check",
+  "fixed_check",
+  "qa",
+  "audio_mix",
+  "thumb_src",
+  "frames",
+];
+
+function measurePathBytes(targetPath) {
+  if (!fs.existsSync(targetPath)) return 0;
+  const st = fs.lstatSync(targetPath);
+  if (!st.isDirectory()) return st.size;
+  let total = 0;
+  for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+    total += measurePathBytes(path.join(targetPath, entry.name));
+  }
+  return total;
+}
+
+/**
+ * Removes heavy video/audio/render artifacts for an already-published episode
+ * while preserving lightweight metadata, scripts, and thumbnails.
+ */
+export function cleanupPublishedEpisodeMedia({
+  jobDir,
+  slug = "",
+  videoPath = null,
+  rootDir = null,
+} = {}) {
+  if (!jobDir) {
+    return { cleaned: false, reason: "missing_jobDir", freedBytes: 0, removedPaths: [] };
+  }
+  const absJobDir = path.resolve(jobDir);
+  if (!fs.existsSync(absJobDir)) {
+    return { cleaned: false, reason: "jobDir_not_found", freedBytes: 0, removedPaths: [] };
+  }
+
+  const removedPaths = [];
+  let freedBytes = 0;
+  const removeTarget = (targetPath) => {
+    if (!targetPath || !fs.existsSync(targetPath)) return;
+    const bytes = measurePathBytes(targetPath);
+    fs.rmSync(targetPath, { recursive: true, force: true });
+    freedBytes += bytes;
+    removedPaths.push(targetPath);
+  };
+
+  for (const entry of fs.readdirSync(absJobDir)) {
+    const isHeavyMp4 = entry.toLowerCase().endsWith(".mp4");
+    const isRawVoiceover = /^voiceover.*\.(mp3|wav)$/i.test(entry);
+    if (isHeavyMp4 || isRawVoiceover) {
+      removeTarget(path.join(absJobDir, entry));
+    }
+  }
+
+  if (videoPath) {
+    const absVideo = path.resolve(videoPath);
+    if (absVideo.startsWith(absJobDir + path.sep) && fs.existsSync(absVideo)) {
+      removeTarget(absVideo);
+    }
+  }
+
+  for (const sub of HEAVY_JOB_SUBDIRS) {
+    removeTarget(path.join(absJobDir, sub));
+  }
+
+  const cleanSlug = sanitizeSlug(slug || path.basename(absJobDir));
+  const resolvedRoot =
+    rootDir ||
+    (path.basename(path.dirname(absJobDir)) === "out"
+      ? path.dirname(path.dirname(absJobDir))
+      : null);
+  if (resolvedRoot && cleanSlug) {
+    removeTarget(path.join(path.resolve(resolvedRoot), "public", "episodes", cleanSlug));
+  }
+
+  return { cleaned: true, freedBytes, removedPaths };
 }
 
 export async function publishNextFromStock({
@@ -311,14 +473,21 @@ export async function publishNextFromStock({
 } = {}) {
   const state = loadQueueState(statePath);
   const cfg = state.config || DEFAULT_AUTOMATION_CONFIG;
+  const editorialNotes = loadEditorialNotes(getEditorialNotesPath(statePath));
+  const blockedSet = new Set(editorialNotes.blockedPublishSlugs || []);
 
   const check = force
     ? {
-        publish: (state.stock || []).some((s) => s.status === "ready"),
-        nextItem: (state.stock || []).find((s) => s.status === "ready") || null,
+        publish: (state.stock || []).some(
+          (s) => s.status === "ready" && !blockedSet.has(sanitizeSlug(s.slug))
+        ),
+        nextItem:
+          (state.stock || []).find(
+            (s) => s.status === "ready" && !blockedSet.has(sanitizeSlug(s.slug))
+          ) || null,
         reason: "forced",
       }
-    : canPublishToday(state, now);
+    : canPublishToday(state, now, editorialNotes.blockedPublishSlugs);
 
   if (!check.publish || !check.nextItem) {
     return { ok: true, skipped: true, reason: check.reason };
@@ -343,6 +512,12 @@ export async function publishNextFromStock({
     fs.copyFileSync(item.videoPath, seoVideoPath);
   }
 
+  const utcOffset = Number(cfg.utcOffsetHours ?? 7);
+  const minLead = Number(cfg.minLeadMinutes ?? 45);
+  const slots = Array.isArray(cfg.publishSlotsLocal) && cfg.publishSlotsLocal.length > 0
+    ? [...cfg.publishSlotsLocal.map(Number).filter(Number.isFinite)].sort((a, b) => a - b)
+    : [Number(cfg.primeHourLocal ?? 19)];
+
   const jitterMinutes =
     cfg.enableHumanJitter === false
       ? 0
@@ -350,14 +525,37 @@ export async function publishNextFromStock({
   const rawMinute = Number(cfg.primeMinuteLocal ?? 0) + jitterMinutes;
   const adjHourOffset = Math.floor(rawMinute / 60);
   const finalMinute = ((rawMinute % 60) + 60) % 60;
-  const finalHour = Math.min(23, Math.max(0, Number(cfg.primeHourLocal ?? 19) + adjHourOffset));
+
+  // Pick the earliest configured slot today that still satisfies minLeadMinutes (falling back to tomorrow's first slot)
+  const localNow = new Date(now.getTime() + utcOffset * 3600 * 1000);
+  const minAllowedLocalMs = localNow.getTime() + minLead * 60 * 1000;
+  let chosenSlotHour = slots[0];
+  let foundTodaySlot = false;
+  for (const sHour of slots) {
+    const h = Math.min(23, Math.max(0, sHour + adjHourOffset));
+    const candLocalMs = Date.UTC(
+      localNow.getUTCFullYear(),
+      localNow.getUTCMonth(),
+      localNow.getUTCDate(),
+      h,
+      finalMinute,
+      0,
+      0
+    );
+    if (candLocalMs >= minAllowedLocalMs) {
+      chosenSlotHour = sHour;
+      foundTodaySlot = true;
+      break;
+    }
+  }
+  const finalHour = Math.min(23, Math.max(0, (foundTodaySlot ? chosenSlotHour : slots[0]) + adjHourOffset));
 
   const publishAt = computeNextPrimeTimeISO({
     now,
-    utcOffsetHours: Number(cfg.utcOffsetHours ?? 7),
+    utcOffsetHours: utcOffset,
     primeHourLocal: finalHour,
     primeMinuteLocal: finalMinute,
-    minLeadMinutes: Number(cfg.minLeadMinutes ?? 45),
+    minLeadMinutes: minLead,
   });
 
   const platforms = resolveConfiguredPlatforms(env);
@@ -470,6 +668,18 @@ export async function publishNextFromStock({
       )
     );
 
+    let cleanup = { cleaned: false, freedBytes: 0, removedPaths: [] };
+    if (cfg.autoCleanupPublishedMedia !== false) {
+      cleanup = cleanupPublishedEpisodeMedia({
+        jobDir: item.jobDir,
+        slug: item.slug,
+        videoPath: item.videoPath,
+      });
+      item.mediaCleanedAt = publishedAt;
+      item.freedBytes = cleanup.freedBytes;
+      saveQueueState(statePath, state);
+    }
+
     return {
       ok: true,
       dryRun: false,
@@ -478,6 +688,7 @@ export async function publishNextFromStock({
       seoFilename,
       publishAt,
       postResult,
+      cleanup,
     };
   } catch (err) {
     if (!dryRun) {

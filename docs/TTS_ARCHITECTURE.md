@@ -2,7 +2,15 @@
 
 Dokumen ini adalah rancangan arsitektur **Text-to-Speech (TTS) multi-provider** dan integrasi audio end-to-end untuk pipeline produksi otomatis *Kok Iso Yo?* (target awal hingga 3 YouTube Shorts/hari, durasi 50–65 detik per video).
 
-> **Status:** Tahap Analisis & Perencanaan (belum ada pembelian paket, registrasi API berbayar, atau perubahan kode produksi).
+> **Status Aktual (Aktif di Produksi):** Multi-provider TTS Gateway (`services/tts-gateway/`) **sudah aktif penuh** dengan routing **ElevenLabs Multi-Key (utama)** → otomatis **auto-fallback ke Supertonic-3 ONNX lokal (`supertonic`, $0, native Bahasa Indonesia `lang="id"`)** jika kuota ElevenLabs habis atau gagal (`services/automation/productionWorker.mjs`), lalu dimastering lewat `templates/audio-py/mix_audio.py` (`-14.5 LUFS`, Peak `<= -1.2 dBTP`).
+
+### Ringkasan Provider Aktif di VPS
+| Provider | File Adapter | Peran di Produksi | Bahasa Indonesia | Biaya / Kuota |
+|---|---|---|---|---|
+| **ElevenLabs Multi-Key (`elevenlabs`)** | `services/tts-gateway/providers/elevenLabsAdapter.mjs` | **Utama** (rotasi otomatis multi API key, intonasi paling ekspresif, native char alignment -> `words.json`) | Sangat natural (`eleven_multilingual_v2`) | Mengikuti sisa kuota key (`checkQuotas()`) |
+| **Supertonic-3 ONNX (`supertonic`)** | `services/tts-gateway/providers/supertonicAdapter.mjs` + `scripts/tts_supertonic.py` | **Fallback Otomatis** saat kuota ElevenLabs `< minElevenLabsChars` atau error/limit (100% lokal CPU via `.venv-audio`, 10 voice `F1–F5` / `M1–M5`, 44.1 kHz, energy-aligned `words.json`) | Native `lang="id"` cepat (~2–3 dtk) | **$0 / Unlimited lokal** |
+| **Azure Speech (`azure_speech`)** | `services/tts-gateway/providers/azureSpeechAdapter.mjs` | Opsional komersial berbayar SSML | `id-ID-ArdiNeural` / `GadisNeural` | Pay-as-you-go |
+| **Edge-TTS (`edge_tts`)** | `services/tts-gateway/providers/edgeTtsAdapter.mjs` | Draft / pengujian cepat lokal saja | `id-ID-ArdiNeural` / `GadisNeural` | $0 (non-komersial) |
 
 ---
 

@@ -8,13 +8,35 @@
  * - Exports `TEXT_NORMALIZER_VERSION` so TTS cache invalidates cleanly if rules ever change.
  */
 
-export const TEXT_NORMALIZER_VERSION = "1.0.0";
+export const TEXT_NORMALIZER_VERSION = "1.1.0";
+
+/**
+ * Strips animator/camera stage directions so TTS narrators NEVER speak visual cues aloud
+ * (e.g. "[CUT TO...]", "(kamera zoom in)", "kamera menyelam ke dalam...").
+ */
+export function sanitizeScriptForVoiceOver(text) {
+  let s = String(text ?? "");
+  // Remove bracketed cues: [CUT TO...], [SFX: ...], [VISUAL: ...]
+  s = s.replace(/\[[^\]\n]{1,120}\]/g, " ");
+  // Remove parenthetical camera/animator cues: (kamera zoom...), (SFX...), (transisi...)
+  s = s.replace(/\((?:[^)\n]{0,40}\b(?:kamera|zoom|cutaway|cut|sfx|transisi|shot|angle|pan|dolly|fade|b-roll|visual|animasi)\b[^)\n]{0,80})\)/gi, " ");
+  // Remove inline leaked Indonesian camera-direction clauses ("kamera menyelam...", "kamera bergerak mendekat...", "kamera menyorot...")
+  s = s.replace(/\b(?:kamera\s+(?:menyelam|bergerak|mendekat|menjauh|menyorot|bergeser|berputar|zoom|pan|dolly|turun|naik|masuk)[^.,!?\n]*[.,]?\s*)/gi, "");
+  // Remove leading label prefixes like "NARATOR:" or "VO:"
+  s = s.replace(/^\s*(?:NARATOR|VOICEOVER|VOICE[- ]?OVER|VO)\s*:\s*/gim, "");
+  return s.replace(/[ \t]{2,}/g, " ").replace(/\s+([.,!?;:])/g, "$1").trim();
+}
 
 /**
  * Explicitly documented deterministic normalization rules for Indonesian science/explainer TTS.
  * Order matters and is fixed.
  */
 export const NORMALIZATION_RULES = Object.freeze([
+  {
+    id: "strip_stage_directions",
+    description: "Strip leaked camera/animator stage directions so narrator never speaks visual cues aloud.",
+    apply: (s) => sanitizeScriptForVoiceOver(s),
+  },
   {
     id: "unicode_cleanup",
     description: "Normalize curly quotes/dashes and collapse extraneous whitespace/newlines cleanly.",

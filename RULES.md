@@ -1,122 +1,65 @@
-# PANDUAN STANDAR PRODUKSI (PRODUCTION RULES V4 — EDITORIAL & 2.5D-in-3D)
+# PANDUAN STANDAR PRODUKSI (PRODUCTION RULES V6 — CINEMATIC 3D PBR + PARALLAX + FAIL-CLOSED VISION QA)
 ## Repository: Kok Iso Yo? Studio (`remotion_engine_acc`)
 
-Dokumen ini adalah aturan produksi dan **standar editorial resmi** yang **WAJIB dibaca dan dipatuhi** sebelum memulai episode baru. Seluruh produksi Shorts *Kok Iso Yo?* mengacu pada:
-- **Visual Style Guide:** `docs/VISUAL_STYLE_GUIDE.md`
+Dokumen ini adalah aturan produksi dan **standar editorial + visual resmi** yang **WAJIB dibaca dan dipatuhi** pada setiap episode baru agar kualitas **selalu sinematik, realistis, cerah, ber-parallax, bebas gaya Roblox, dan 0 bug visual**. Seluruh produksi Shorts *Kok Iso Yo?* mengacu pada:
+- **Visual Style Guide V6:** `docs/VISUAL_STYLE_GUIDE.md`
 - **Arsitektur Audio & TTS:** `docs/TTS_ARCHITECTURE.md`
-- **Visual Skill & Starter 2.5D-in-3D:** `.agy/skills/cartoon-3d-short/SKILL.md`, starter baku **`templates/kokisoyo-25d/`**, dan engine **`src/shared/kokisoyo25d/`**.
+- **Engine 3D Sinematik V6:** `src/shared/doc3d/StageDoc3D.tsx` (IBL `PMREMGenerator` + `EffectComposer` Bloom/ACES/Grade/DOF), `src/shared/doc3d/cinematicRealism.ts` (`frameHeroSafe9x16` smooth parallax), dan `src/shared/doc3d/realWorldAssets.ts` (smooth Pixar-lite `CapsuleGeometry` humans, reflective curtain-wall buildings, beveled aerodynamic cars)
+- **Gerbang Vision QA Fail-Closed:** `services/automation/visionQaGate.mjs` (inspeksi multimodal otomatis atas `grid_check_1.jpg` sebelum render 1080p)
 
 ---
 
-## A. STANDAR EDITORIAL UTAMA KOK ISO YO? (WAJIB UNTUK SEMUA SHORTS)
+## A. STANDAR EDITORIAL & VISUAL UTAMA (WAJIB UNTUK SEMUA SHORTS)
 
-1. **Format & Durasi Utama:** YouTube Shorts / Reels vertikal `9:16` berdurasi **di atas 60 detik (ideal 65–82 detik; `1.950–2.460 frame @ 30 FPS`)** untuk episode produksi otomatis agar cerita tuntas dan memenuhi kedalaman dokumenter edukasi.
-2. **Satu Video = Satu Cerita Utuh & Beda Pola Setiap Episode (Anti-Repetisi AI):** Setiap episode membahas **satu fenomena atau satu pertanyaan spesifik** sampai tuntas, dan **WAJIB memvariasikan pola hook, sudut pandang cerita, pencahayaan, dan musik latar** dari episode sebelumnya (dikelola oleh `services/automation/patternDiversity.mjs`) agar tidak pernah terdeteksi sebagai konten AI repetitif/template.
-3. **Hook Kuat 0–2 Detik (Ketat $\le 2{,}0\text{s}$):** Kalimat dan visual pada 0–2 detik pertama harus langsung memancing rasa penasaran atau kontradiksi konkret — tanpa salam pembuka, pengantar klise, atau jeda koma di tengah hook (Scene 1 maksimal `2` detik).
-4. **Topik Dekat Kehidupan & Kaya Potensi Visual:** Prioritaskan fenomena sehari-hari, fakta mengejutkan, atau mekanisme unik yang relevan lintas audiens dan kuat untuk divisualisasikan secara 3D PBR realistis (`StageDoc3D` + `cinematicRealism.ts`).
-5. **Anti-Judul Akademis:** Dilarang memakai gaya judul makalah/jurnal (*"Analisis..."*, *"Kajian..."*, *"Studi..."*, istilah akademis kaku). Gunakan judul obrolan yang memancing rasa ingin tahu, ringkas, dan jujur.
-6. **Riset & Verifikasi Fakta Wajib:** Setiap klaim sains, teknologi, atau sejarah wajib diverifikasi (`factCheckNotes`) sebelum naskah dikunci. Dilarang mengorbankan akurasi demi sensasi atau memakai analogi yang menimbulkan kesalahpahaman teknis.
-7. **Narasi Bahasa Indonesia Natural & Proporsional Durasi:** Tulis untuk **didengar**, bukan dibaca seperti artikel. Kalimat pendek, mengalir, konversasional (target `165–195` kata / `>= 980` karakter agar durasi audio TTS di atas 60 detik), dan durasi final tetap diverifikasi ulang dengan `ffprobe` setelah audio TTS terbentuk.
-8. **Identitas Visual Baku (3D PBR Realistis `StageDoc3D` + `cinematicRealism.ts`):** Gunakan pencahayaan 3-point PBR (`ACESFilmic`), bayangan lembut, material bertekstur prosedural, serta `frameHeroSafe9x16()` agar objek tidak terpotong di frame `9:16`. Dilarang memakai *stick-figure* 2D atau kartun kotak polos seperti mainan anak-anak.
-9. **Ritme Visual Maksimal 4 Detik per Shot (Ketat $\le 4{,}0\text{s}$):** Setiap shot berganti secara bermakna setiap **2–4 detik** (diwajibkan secara matematis `<= 120 frame @ 30 FPS` per shot) tanpa dua komposisi identik berurutan.
-10. **Anti-Subtitle Permanen:** Dilarang menampilkan subtitle permanen di sepanjang video. Teks di layar (`onScreenLabel`) hanya untuk informasi visual penting (label singkat, angka kunci, rumus pendek, rambu/meteran diegetik) maksimal 4–5 kata dan **nol emoji Unicode**.
-11. **Target Produksi Terkendali Kualitas:** Target awal hingga **3 video per hari** hanya dijalankan apabila seluruh tahap validasi editorial, audio, dan QC visual lolos standar.
+1. **Format, Niche Pemenang & Durasi Sweet-Spot Retensi:** YouTube Shorts / Reels vertikal `9:16` (`1080×1920 @ 30 FPS`), **fokus 100% pada niche Rekayasa, Sains Terapan, Mesin, Transportasi & Infrastruktur** (terbukti `64–66%` stayed-to-watch di YouTube Studio vs konservasi `30–34%`). Durasi target padat **`50–58 detik`** (`1.500–1.740 frame`; batas aman `45–62 detik`) untuk mendongkrak rata-rata retensi dari `66–68%` ke **`75–85%+`**.
+2. **Struktur Retensi 80%+ (Pangkas Tengah & Tunda Jawaban Inti):**
+   - Pangkas penjelasan teknis bertele-tele di tengah video; sisipkan *open loop* di detik ~16–32 (*"Tapi masalah terbesarnya bukan itu..."*).
+   - **Tunda pengungkapan jawaban/rahasia inti ke 25% akhir (`detik 36–52`)** agar penonton bertahan sampai selesai.
+   - **DILARANG kalimat pamitan/outro** (*"Nah itulah..."*, *"Kesimpulannya..."*, *"Jangan lupa like/subscribe..."*) yang memicu swipe-away sebelum 100%.
+3. **Hook Kuat 0–2 Detik, Judul Frame 0 Seragam & Cover Profil:** Frame `0–5` WAJIB langsung menampilkan visual hero 3D penuh yang **cerah, ramai, dan tajam** lengkap dengan prop `hookTitle` di `StageDoc3D` (judul pertanyaan besar 2 baris putih + kuning `#FFD426` ber-outline hitam tebal yang tampil 2,2 detik pertama — sehingga Frame 0 cover Reels/Shorts 100% seragam di grid profil!). DILARANG frame putih, frame hitam, flash kosong, atau fade-in dari gelap.
+4. **WAJIB 3D Lingkungan Biasa Versi Kartun-Realistis Cerah & Menarik (DILARANG Ilustrasi Polosan / Gelap):**
+   - Wajib memakai **`StageDoc3D`**, **`cinematicRealism.ts`** (`ACESFilmic`, `createPbrMaterial`, `applyCinematicRig`, `frameHeroSafe9x16`, `createSculptedTerrain`), dan **`realWorldAssets.ts`** (`createBrightSkyDome`, `createRealCityStreet`, `createArticulatedPerson`, `createOrganicTree`, `createCityBuilding`, `createDetailedCar`, `snapToGround`).
+   - **Gaya & Pencahayaan Cerah Ramah Mata:** Suasana lingkungan sehari-hari versi 3D animasi YouTube yang ramai, warna-warni cerah, bersih, dan menarik (jalan aspal & trotoar hitam-putih, median hijau, pohon rindang, mall/gedung berjendela, kendaraan bergerak). Minimal **75% shot WAJIB `day_outdoor` atau `golden_hour`**.
+   - `underwater_deep` atau `night_industrial` HANYA boleh dipakai untuk maksimal 2–4 shot cutaway/bawah air khusus bila mutlak dituntut fisika topik — dan TETAP harus terang & jelas (bukan hitam/gelap pekat).
+   - **Karakter Manusia 3D Beraksi Wajib Hadir:** Gunakan `createArticulatedPerson` (insinyur berhelm, pekerja, teknisi, sopir, pilot, warga) yang kakinya menapak tanah via `snapToGround()` — DILARANG manusia/properti melayang di udara atau di atas pagar.
+   - **Larangan Mutlak (Anti-Ilustrasi Polosan & Anti-Bug):**
+     - DILARANG stick-figure 2D gepeng atau garis outline kartun anak-anak.
+     - DILARANG kotak/silinder polos seperti mainan Lego atau latar studio gelap kosong.
+     - DILARANG objek diagram abstrak melayang di jalan raya/angkasa (mis. pegas raksasa melayang di aspal, lingkaran wireframe, bola kuning abstrak, atau panah raksasa tanpa konteks struktur fisik).
+     - DILARANG `ConeGeometry` untuk gunung/bukit/pohon (gunakan `createSculptedTerrain` dan `createOrganicTree`).
+     - DILARANG kamera menembus tembok/lantai atau menampakkan void kosong di pinggir ruangan interior (semua ruangan interior wajib tertutup 4 dinding + lantai + plafon).
+     - DILARANG outro logo koin, badge bulat `'KOK ISO YO?'`, atau kartu channel statis di akhir video! Shot terakhir WAJIB visual 3D klimaks/payoff nyata di dunia riil yang hidup.
+5. **Ritme Visual Cepat 2,0–2,8 Detik per Shot (Ketat $\le 2{,}8\text{s}$) & Karakter Ekspresif Tidak Kaku:** Setiap shot berganti sudut kamera, cutaway zoom-in, reaksi karakter (`animateExpressivePerson` dengan ekspresi `curious`/`shocked`/`thinking`/`explaining`/`happy` + `createReactionBubble("?"|"!")`), atau angka/label penegas singkat setiap **2,0–2,8 detik** (`<= 84 frame @ 30 FPS`) agar animasi terasa luwes, hidup, dan retensi naik ke 75–85%+.
+6. **Anti-Judul Akademis & Anti-Subtitle Permanen:** Judul kasual-cerdas tanpa istilah jurnal (*"Analisis..."*, *"Kajian..."*); tanpa subtitle permanen; `onScreenLabel` hanya label singkat opsional 2–4 kata, **nol emoji Unicode**.
+7. **Akurasi Fakta & Sinkronisasi Audio Ketat:** `durationInFrames` WAJIB persis sepanjang audio + tail pendek (0,5 detik), nol bagian bisu > 4 detik di akhir.
+8. **Target Publish & Auto-Fallback TTS:**
+   - Jadwal publish otomatis **3 video/hari** (`dailyPublishLimit: 3`), jendela mulai **`08:00 WIB`**, 3 slot tersebar **`11:00`, `16:00`, `20:00 WIB`**, jeda minimal **`150 menit`** antar unggahan (`services/automation/stockQueue.mjs`).
+   - Audio VO utama memakai **ElevenLabs multi-key**, dan otomatis beralih ke **Supertonic-3 lokal ONNX (`supertonic`)** jika kuota ElevenLabs habis atau error (`services/automation/productionWorker.mjs`).
 
 ---
 
-## 0. ATURAN ISOLASI & PERLINDUNGAN ASET (FROZEN)
-1. **Modul Terkunci (FROZEN):**
-   - `src/bridge/` dan `public/bridge/` **DILARANG DIUBAH/DIHAPUS**.
-   - `src/ship/` dan `src/ep2_badak/` (beserta `src/ep2_badak/subtitles.tsx`) **DILARANG DIUBAH/DIHAPUS** kecuali atas instruksi eksplisit.
-   - `src/Root.tsx` hanya boleh ditambah entri komposisi baru tanpa mengubah komposisi lama.
+## B. ATURAN ISOLASI & PERLINDUNGAN ASET (FROZEN)
+1. **Modul Terkunci (DILARANG DIUBAH/DIHAPUS):**
+   - `src/bridge/`, `public/bridge/`, `src/ship/`, `src/ep2_badak/`, `src/ep003_jembatan_laut/`, `out/ep003_jembatan_laut/`.
 2. **Isolasi Episode Baru:**
-   - Salin starter dari `templates/kokisoyo-25d/` ke `src/ep<Nomor>_<Topik>/` (atau ke `src/sandboxes/<nama>/` untuk look-match test).
-   - Aset spesifik episode ditempatkan di `public/ep<Nomor>/`. Jangan menaruh file eksperimen besar yang tidak dipakai di `public/`.
-   - Daftarkan `<Composition id="Ep<Nomor>" ... />` dan `<Composition id="Ep<Nomor>-Preview" ... />` di `src/Root.tsx`.
+   - Setiap episode baru berdiri sendiri di `src/<slug>/` (`index.ts`, `Root.tsx`, `<CompId>.tsx`, `world.ts`, `shots.ts`) dan output di `out/<slug>/`, audio final di `public/episodes/<slug>/audio_mix.m4a`.
 3. **WebGL Backend Wajib di Linux VPS:**
-   - Pada VPS CPU-only Linux, `--gl=angle` gagal membuat konteks WebGL. **WAJIB gunakan `--gl=swangle`** di semua perintah still, contact sheet, dan render MP4.
+   - Pada VPS CPU-only Linux, **WAJIB gunakan `--gl=swangle`** pada semua perintah still, contact sheet, dan render MP4.
 
 ---
 
-## 1. TEMPLATE BAKU & STANDAR VISUAL (`templates/kokisoyo-25d/`)
-1. **Gaya Utama:** *2D Cartoon Characters in a Colorful 3D World* (karakter/prop digambar via Canvas2D `Pen`, masuk sebagai billboard layer `NOINK=3` dengan `cardShade`, di dalam dunia 3D prosedural `twoTone`).
-2. **Tone Mapping & Warna:**
-   - WAJIB memakai **`ToneMappingMode.NEUTRAL`** (`Stage25D.tsx`) agar kalibrasi `LIGHTS`, `untone()`, `GradeEffect`, dan target warna di `.agy/skills/cartoon-3d-short/references/reports/` akurat. **DILARANG** mengganti ke `ACES_FILMIC`.
-3. **Aset 3D Tanpa GLB Dummy:**
-   - Bangun lingkungan/vegetasi/prop secara prosedural memakai `src/shared/kokisoyo25d/proceduralWorld.ts` (`addStorybookTree`, `addBushCluster`, `addRockCluster`, `StaticBatch`, `createWaterPlane`). Jangan bergantung pada file `.glb` kosong.
-4. **Mode Performa vs Kualitas (`renderMode` / `inputProps.post.mode`):**
-   - `draft`: `multisampling={0}`, `lensBlur={false}` — untuk iterasi cepat layout, framing, dan gerak kamera.
-   - `look`: `multisampling={0}`, `lensBlur={true}` (selektif via `DOF` `cInf`) — untuk verifikasi tampilan & `sbs_sheet.py`.
-   - `final`: `multisampling={4}`, `lensBlur={true}` — untuk render master final.
-
----
-
-## 2. ALUR KERJA WAJIB 4 GERBANG (ANTI-GAGAL & HEMAT TOKEN)
-
-Dilarang mengkodekan seluruh episode atau merender MP4 penuh sebelum melewati 4 gerbang berurutan:
-
-### GERBANG 1: Storyboard & Style Brief
-Susun tabel storyboard micro-shot (durasi 2–3 detik per shot, variasi sudut kamera, target framing `autoFraming.ts`, preset `day`/`golden`, dan label teks minimal jika ada) serta **tunggu persetujuan user**.
-
-### GERBANG 2: Proof 1 Scene / 3 Frame Still + `sbs_sheet.py`
-1. Implementasikan **Scene 1 (1–2 shot pertama)** saja dari `templates/kokisoyo-25d/`.
-2. Jalankan `npx tsc --noEmit` (wajib 0 error).
-3. Render **3 frame still** via `scripts/kokisoyo-qa/bridge-stills.mjs --gl swangle` ke `/tmp/...`:
-   ```bash
-   node scripts/kokisoyo-qa/bridge-stills.mjs --comp Ep<N>-Preview --frames 15,45,75 --out-dir /tmp/ep<N>_proof --gl swangle --mode look
-   ```
-4. Buat perbandingan berdampingan dengan referensi Skill menggunakan `sbs_sheet.py`:
-   ```bash
-   python3 -B scripts/kokisoyo-qa/sbs_sheet.py -o /tmp/ep<N>_proof/sbs.jpg --ours /tmp/ep<N>_proof --ref .agy/skills/cartoon-3d-short/references/frames/short01_0060.jpg .agy/skills/cartoon-3d-short/references/frames/short01_0180.jpg --h 640 --label
-   ```
-5. Periksa gambar secara visual & minta **persetujuan user** sebelum mengkodekan Scene 2+.
-
-### GERBANG 3: Implementasi Bertahap (2–3 Scene per Batch) + Contact Sheet
-1. Tambahkan maksimal **2–3 scene** per iterasi (pakai mode `draft` jika perlu uji gerak cepat, lalu `look` untuk verifikasi visual).
-2. Jalankan `npx tsc --noEmit` + render contact sheet (`bridge-stills.mjs` + `sbs_sheet.py` atau `scripts/render-contact-sheet.mjs`).
-3. Periksa tabrakan objek, sight-line kamera, konsistensi warna, dan keterbacaan label HP sebelum lanjut ke batch berikutnya.
-
-### GERBANG 4: Render Final MP4 + Automated QA (`short_qa.py`)
-1. Pastikan seluruh shot lolos contact sheet & persetujuan user.
-2. Render MP4 final dengan `--gl=swangle`:
-   ```bash
-   npx remotion render src/index.ts Ep<N> out/Ep<N>_Final.mp4 --gl=swangle --concurrency=2 --timeout=120000
-   ```
-3. Jalankan ekstraktor shot & QA frame-by-frame:
-   ```bash
-   python3 -B scripts/kokisoyo-qa/bridge_shots.py src/ep<N>_<topik>/story.ts -o /tmp/ep<N>_qa/shots.json
-   python3 -B scripts/kokisoyo-qa/short_qa.py out/Ep<N>_Final.mp4 /tmp/ep<N>_qa /tmp/ep<N>_qa/shots.json
-   ```
-4. Verifikasi `report.md` (0 black frame, 0 frozen span $\ge 12\text{f}$, audio/loudness aman, dan cek visual bila ada warning heuristik `POPS`).
-
----
-
-## 3. STANDAR FORMAT 9:16, TEKS & KAMERA
-1. **Resolusi & FPS:** Master `1080×1920 @ 30 FPS`, Preview `540×960 @ 30 FPS`.
-2. **Kebijakan Teks & Anti-Subtitle Otomatis:**
-   - **DILARANG** menampilkan dinding subtitle otomatis penuh pada gaya *2D-in-3D* kecuali user memintanya secara eksplisit.
-   - Teks di layar hanya untuk informasi penting / angka / label diegetik singkat melalui `renderInfoOverlay` (kanvas virtual `1080×1920` ter-scale `width / 1080`, font HP $\ge 30\text{px}$ pada kanvas 1080p).
-   - **Anti-Emoji:** Dilarang menggunakan emoji Unicode (cegah kotak tofu di Linux); gunakan teks bersih atau vektor `<svg>`/`Pen`.
-3. **Dinamika Kamera & Framing 9:16:**
-   - Micro-shot **2–3 detik**; tidak ada hold statis $\ge 4$ frame (selalu beri creeping push-in `0.15–0.35%/f` via `pushK()`).
-   - Gunakan `frameObject9x16()` / `calcCameraDistance()` dari `src/shared/` agar karakter/objek tidak terpotong tepi layar.
-   - Tambahkan properti foreground seperlunya di luar garis pandang subjek (`blocksAnySightLine`).
-
----
-
-## 4. PIPELINE AUDIO OFFLINE (`templates/audio-py/` via `.venv-audio/`)
-1. **Virtual Environment Terisolasi:** Selalu jalankan skrip audio memakai `.venv-audio/bin/python -B` (flag `-B` mencegah `__pycache__/`; `.venv-audio/` sudah di-ignore di `.gitignore` dan dilarang di-commit atau menginstal `scipy`/`numpy` ke Python sistem).
-2. **Perintah Standar Mix & Loudness Episode:**
-   ```bash
-   .venv-audio/bin/python -B templates/audio-py/mix_audio.py \
-     --voice public/audio/<vo_file> \
-     --words src/ep<N>_<topik>/words.json \
-     --shots /tmp/ep<N>_qa/shots.json \
-     --preset curious_doc \
-     --duck-db -4.5 \
-     --target-lufs -14.5 \
-     --ceil-dbtp -1.2 \
-     --out-dir /tmp/ep<N>_audio \
-     --aac
-   ```
-3. **Standar Teknis Shorts/Reels:** Target integrated loudness **`-14.5 LUFS`** (rentang aman `-14.0` s/d `-15.0 LUFS`), True Peak **$\le -1.2\text{ dBTP}$** (nol clipping), dan ducking otomatis berbasis `words.json` (`s`/`e`, `start`/`end`, atau Whisper `segments`/`words`; fallback VAD amplop bila tanpa `words.json`).
+## C. ALUR KERJA & GERBANG QA WAJIB (ANTI-BUG)
+1. **Blueprint & Audio (Pre-Stage A & B):**
+   - Naskah padat **125–150 kata** (`760–980` karakter), durasi VO aktual terukur `ffprobe` wajib **`>= 45.0s`** (sweet spot **`50–58s`**), ritme shot ketat `<= 3.2s`.
+   - Mixing via `.venv-audio/bin/python -B templates/audio-py/mix_audio.py --duck-db -4.5 --target-lufs -14.5 --ceil-dbtp -1.2 --aac`.
+2. **Build Scene 3D Sinematik V6 & Fail-Closed Multimodal Vision QA Gate (`visionQaGate.mjs`):**
+   - Wajib aktifkan `cinematicPost={true}`, `gradePreset` sesuai mood, `dofStrength` selektif (`0.12–0.16` pada close-up/medium), gerak kamera parallax halus (`frameHeroSafe9x16` dengan `orbitDeg: 10–14`, `parallaxTruckX`, dan elemen foreground/midground/background), serta palet warna sinematik muted (NOL plastik/warna primer Roblox).
+   - Jalankan `npx tsc --noEmit` (wajib 0 error).
+   - Render 12 proof stills termasuk `frame_0` via `scripts/kokisoyo-qa/bridge-stills.mjs --gl swangle` dan gabung ke `out/<slug>/grid_check_1.jpg`.
+   - **Automated Fail-Closed Vision QA Gate (`services/automation/visionQaGate.mjs`):** Worker SECARA OTOMATIS mengirim `out/<slug>/grid_check_1.jpg` ke model vision multimodal (`gemini-2.5-flash` -> `gemini-3-flash`) SEBELUM render 1080p. Episode **WAJIB GAGAL/DITOLAK** (`score < 7.5` atau `criticalCount > 0`) jika ada clipping (orang menembus meja/truss), objek/meja melayang, kamera tertutup tembok >30%, teks rambu/monitor kepotong pinggir, atau frame gelap/void. Worker otomatis menjalankan hingga **2 ronde repair terarah** (`buildVisionRepairPrompt`); jika tetap gagal, episode dihentikan fail-closed (tidak masuk stok, tidak membakar CPU render 1080p).
+3. **Render Final 1080p & Automated Fail-Closed QA (`short_qa.py`):**
+   - Render via `npx remotion render ... --gl=swangle --concurrency=2 --timeout=180000`.
+   - Fail-closed otomatis menolak video jika ditemukan: `black frames`, `frozen spans >= 12f`, `white Frame 0-2`, `silence > 4s`, atau `shot terlalu gelap (mean_luma < 0.08)`.
+4. **Thumbnail Seragam Profil (`scripts/generate_uniform_thumbnails.py`) & Metadata:**
+   - WAJIB menjalankan `python3 scripts/generate_uniform_thumbnails.py --job-dir out/<slug>` agar seluruh episode punya **template thumbnail 100% seragam**: visual 3D cerah + teks pertanyaan besar tebal 3–6 kata putih-kuning (`#FFD426`) dengan outline hitam di zona aman profil (contoh: `"EKSKALATOR KOK GAADA HABISNYA?"`), sehingga pengunjung profil YouTube/IG/FB langsung tahu topik tiap video tanpa klik satu-satu.
+   - Menghasilkan `thumbnail_9x16.jpg` (`1080×1920`), `thumbnail_16x9.jpg` (`1280×720`), 3 varian A/B di `thumbnails_ab/`, dan `render_meta.json`.

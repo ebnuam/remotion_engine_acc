@@ -26,6 +26,8 @@ export const TTS_PROVIDERS = Object.freeze({
   EDGE_TTS: "edge_tts",
   AZURE_SPEECH: "azure_speech",
   ELEVENLABS: "elevenlabs",
+  SUPERTONIC: "supertonic",
+  GEMINI_TTS: "gemini_tts",
 });
 
 export const ACCOUNT_PLAN_TIERS = Object.freeze({
@@ -51,7 +53,7 @@ const DEFAULT_TARGET_MIN_SEC = 50;
 const DEFAULT_TARGET_MAX_SEC = 65;
 
 const SECRET_ENV_KEY_PATTERN =
-  /^(?:TTS|AZURE|ELEVENLABS|GOOGLE_TTS|OPENAI_TTS).*_(?:API_KEYS?|KEYS?|TOKENS?|SECRETS?|PASSWORD)$/i;
+  /^(?:TTS|AZURE|ELEVENLABS|GOOGLE_TTS|GOOGLE_AI_STUDIO|GEMINI|GEMINI_TTS|OPENAI_TTS).*_(?:API_KEYS?|KEYS?|TOKENS?|SECRETS?|PASSWORD)$/i;
 
 function parseBool(value, fallback) {
   if (value === undefined || value === null || value === "") return fallback;
@@ -124,6 +126,9 @@ export function normalizeAccountPlanTier(rawTier, provider = "") {
     return ACCOUNT_PLAN_TIERS.PAID_COMMERCIAL;
   }
   if (prov === TTS_PROVIDERS.ELEVENLABS && ["starter", "creator", "pro", "scale"].includes(s)) {
+    return ACCOUNT_PLAN_TIERS.PAID_COMMERCIAL;
+  }
+  if (prov === TTS_PROVIDERS.GEMINI_TTS && ["payg", "paid", "tier1", "tier2", "tier3", "ai_studio_paid"].includes(s)) {
     return ACCOUNT_PLAN_TIERS.PAID_COMMERCIAL;
   }
   // When provider is unspecified, still recognize unambiguous vendor tier codes (s0, starter, creator, pro, scale)
@@ -237,6 +242,7 @@ export function resolveTTSConfig({ env = process.env, envFile = undefined, overr
     [TTS_PROVIDERS.EDGE_TTS]: ACCOUNT_PLAN_TIERS.UNOFFICIAL,
     [TTS_PROVIDERS.AZURE_SPEECH]: get(["AZURE_SPEECH_PLAN_TIER", "AZURE_SPEECH_TIER"]),
     [TTS_PROVIDERS.ELEVENLABS]: get(["ELEVENLABS_PLAN_TIER", "ELEVENLABS_PLAN"]),
+    [TTS_PROVIDERS.GEMINI_TTS]: get(["GEMINI_TTS_PLAN_TIER", "GEMINI_PLAN_TIER"]) || ACCOUNT_PLAN_TIERS.PAID_COMMERCIAL,
     ...(overrides.providerPlans || {}),
   };
 

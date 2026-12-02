@@ -78,29 +78,81 @@ export async function startAutomationDaemon({
 } = {}) {
   let stopping = false;
   let timer = null;
-  let runningTick = false;
+  let runningPublish = false;
+  let runningProduce = false;
 
   const log = (msg, data = null) => {
     const ts = new Date().toISOString();
     console.log(data ? `[${ts}] ${msg} ${JSON.stringify(data)}` : `[${ts}] ${msg}`);
   };
 
-  const executeTick = async () => {
-    if (stopping || runningTick) return;
-    runningTick = true;
+  const executePublishTick = async () => {
+    if (stopping || runningPublish) return;
+    runningPublish = true;
     try {
-      const res = await runAutomationTick({
+      const mergedEnv = {
+        ...(envFile ? loadEnvFile(envFile) : {}),
+        ...process.env,
+      };
+      const now = new Date();
+      const publishRes = await publishNextFromStock({
+        statePath,
+        env: mergedEnv,
+        dryRun,
+        now,
+      });
+      const state = loadQueueState(statePath);
+      state.lastTickAt = now.toISOString();
+      saveQueueState(statePath, state);
+      log("Publish tick completed", publishRes);
+    } catch (err) {
+      const msg = err?.message || String(err);
+      try {
+        const state = loadQueueState(statePath);
+        state.lastTickAt = new Date().toISOString();
+        state.lastError = msg;
+        saveQueueState(statePath, state);
+      } catch {}
+      log("Publish tick error", { error: msg });
+    } finally {
+      runningPublish = false;
+    }
+  };
+
+  const executeProduceTick = async () => {
+    if (stopping || runningProduce) return;
+    runningProduce = true;
+    try {
+      const mergedEnv = {
+        ...(envFile ? loadEnvFile(envFile) : {}),
+        ...process.env,
+      };
+      const produceRes = await produceNextEpisode({
         rootDir,
         statePath,
+        env: mergedEnv,
         envFile,
         dryRun,
       });
-      log("Automation tick completed", res);
+      log("Produce tick completed", produceRes);
     } catch (err) {
-      log("Automation tick error", { error: err?.message || String(err) });
+      const msg = err?.message || String(err);
+      try {
+        const state = loadQueueState(statePath);
+        state.lastError = msg;
+        saveQueueState(statePath, state);
+      } catch {}
+      log("Produce tick error", { error: msg });
     } finally {
-      runningTick = false;
+      runningProduce = false;
     }
+  };
+
+  const executeTick = async () => {
+    if (stopping) return;
+    // Run publish and produce independently so a 1-2h 1080p render NEVER blocks scheduled 3x/day publishing!
+    void executePublishTick();
+    void executeProduceTick();
   };
 
   const shutdown = (sig) => {
@@ -113,7 +165,7 @@ export async function startAutomationDaemon({
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-  log("Kok Iso Yo? Automation Daemon started", {
+  log("Kok Iso Yo? Automation Daemon started (independent publish/produce loops)", {
     rootDir,
     statePath,
     dryRun,

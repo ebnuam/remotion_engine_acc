@@ -216,6 +216,7 @@
     </div>
     <nav>
       <button class="active" onclick="switchTab('automation', this); loadAutomation()">Automation &amp; Jadwal</button>
+      <button onclick="switchTab('delegation', this); loadDelegation(true)">AI Delegation</button>
       <button onclick="switchTab('chat', this)">Chatbot AI VPS</button>
       <button onclick="switchTab('videos', this); loadEpisodes()">Video &amp; Download</button>
       <button onclick="switchTab('monitor', this); loadStatus(); loadAutomation()">Server &amp; Log</button>
@@ -297,6 +298,61 @@
       <div class="card">
         <h3>Antrean Topik Produksi</h3>
         <div id="topicsTableWrap" class="meta">Memuat...</div>
+      </div>
+    </section>
+
+    <!-- TAB 1B: AI DELEGATION (ANTIGRAVITY NEON <-> AGYBRIDGE HYDROGEN) -->
+    <section id="tab-delegation" class="tab">
+      <div class="grid">
+        <div class="card">
+          <h3>
+            Antigravity (Neon) · Main Agent &amp; Visual Worker
+            <span class="pill ok" id="delNeonStatus">ONLINE</span>
+          </h3>
+          <div id="delNeonMeta" class="meta">Memuat status Antigravity...</div>
+        </div>
+        <div class="card">
+          <h3>
+            AGYBridge (Hydrogen) · Lightweight Content Assistant
+            <span class="pill info" id="delHydStatus">CHECKING</span>
+          </h3>
+          <div id="delHydMeta" class="meta">Memuat status AGYBridge...</div>
+          <div class="btn-row">
+            <button class="btn" onclick="loadDelegation(true)">Cek Koneksi &amp; Refresh</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Kirim Task via Task Router (Otomatis Pilih Worker Sesuai Jobdesk)</h3>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px">
+          <select id="delTaskType" style="background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:8px 10px">
+            <option value="script_writing">script_writing → AGYBridge (Hydrogen)</option>
+            <option value="brainstorming">brainstorming → AGYBridge (Hydrogen)</option>
+            <option value="dialogue">dialogue → AGYBridge (Hydrogen)</option>
+            <option value="storyboard_text">storyboard_text → AGYBridge (Hydrogen)</option>
+            <option value="shot_list_text">shot_list_text → AGYBridge (Hydrogen)</option>
+            <option value="visual_prompt_text">visual_prompt_text → AGYBridge (Hydrogen)</option>
+            <option value="metadata">metadata → AGYBridge (Hydrogen)</option>
+            <option value="proofreading">proofreading → AGYBridge (Hydrogen)</option>
+            <option value="documentation">documentation → AGYBridge (Hydrogen)</option>
+            <option value="threejs_scene">threejs_scene → Antigravity Only (Neon)</option>
+            <option value="rendering">rendering → Antigravity Only (Neon)</option>
+          </select>
+          <input id="delTitle" style="flex:1; min-width:200px" placeholder="Judul task (mis. Naskah Short Rel Kereta)" />
+          <input id="delOutDir" style="width:240px" value="out/test_delegation_agybridge" placeholder="Folder output aman (out/...)" />
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap">
+          <input id="delPrompt" style="flex:1; min-width:280px" placeholder="Instruksi task spesifik untuk worker..." />
+          <button id="delDispatchBtn" class="btn primary" onclick="dispatchDelegationTask()">Kirim ke Task Router</button>
+        </div>
+        <div id="delDispatchMsg" class="status-msg"></div>
+      </div>
+
+      <div class="card">
+        <h3>Task Aktif &amp; Riwayat Delegasi (Status Review &amp; Estimasi Pemakaian)</h3>
+        <div id="delActiveWrap" class="meta" style="margin-bottom:10px"></div>
+        <div id="delHistoryWrap" class="meta">Memuat riwayat delegasi...</div>
       </div>
     </section>
 
@@ -597,6 +653,106 @@
         }).join("");
       } catch (e) {
         grid.innerHTML = `<div class="card err-msg">Gagal memuat video: ${esc(e.message)}</div>`;
+      }
+    }
+
+    async function loadDelegation(refresh = false) {
+      try {
+        const r = await apiFetch(`/api/delegation/status${refresh ? "?refresh=1" : ""}`);
+        const d = await r.json();
+        const neon = d.workers?.antigravity || {};
+        const hyd = d.workers?.agybridge || {};
+        const nu = neon.usage || {};
+        const hu = hyd.usage || {};
+
+        document.getElementById("delNeonStatus").textContent = String(neon.status || "online").toUpperCase();
+        document.getElementById("delNeonMeta").innerHTML =
+          `<b>Model:</b> ${esc(neon.model || "-")}<br>` +
+          `<b>Role:</b> ${esc(neon.role || "-")}<br>` +
+          `<b>Pemakaian:</b> ${nu.tasksTotal || 0} task · ${(nu.totalTokens || 0).toLocaleString()} tok · Approved: ${nu.approved || 0}<br>` +
+          `<b>Wajib Dikerjakan Sendiri:</b> gambar, animasi, 3D/Three.js, Remotion, render, audio/TTS, arsitektur inti, review akhir`;
+
+        const hPill = document.getElementById("delHydStatus");
+        const hOk = hyd.health ? hyd.health.ok : hyd.status === "online";
+        hPill.textContent = hyd.health ? (hOk ? "ONLINE" : "DEGRADED") : String(hyd.status || "CONFIGURED").toUpperCase();
+        hPill.className = `pill ${hyd.health ? (hOk ? "ok" : "err") : "info"}`;
+        document.getElementById("delHydMeta").innerHTML =
+          `<b>Model:</b> ${esc(hyd.model || "-")}${hyd.health?.latencyMs ? ` (${hyd.health.latencyMs}ms)` : ""}<br>` +
+          `<b>Role:</b> ${esc(hyd.role || "-")}<br>` +
+          `<b>Pemakaian:</b> ${hu.tasksTotal || 0} task · ${(hu.totalTokens || 0).toLocaleString()} tok · Approved: ${hu.approved || 0} · Failed: ${hu.failed || 0} · Avg: ${hu.avgLatencyMs || 0}ms<br>` +
+          `<b>Didelegasikan:</b> naskah, dialog, ide, storyboard/shot list teks, prompt teks, metadata, proofreading, dokumentasi`;
+
+        const act = d.activeTasks || [];
+        document.getElementById("delActiveWrap").innerHTML = act.length
+          ? `<b>Sedang berjalan (${act.length}):</b> ` + act.map((t) => `${esc(t.title)} [${esc(t.assignedWorker)}]`).join(", ")
+          : "Tidak ada task delegasi aktif saat ini.";
+
+        const hist = d.history || [];
+        document.getElementById("delHistoryWrap").innerHTML = hist.length
+          ? `<table><thead><tr><th>Waktu</th><th>Task</th><th>Worker / Model</th><th>Status &amp; Review</th><th>Tokens / File</th><th>Aksi</th></tr></thead><tbody>${hist
+              .map((t) => {
+                const badgeCls = t.status === "approved" || t.status === "assigned_main_agent" ? "ok" : t.status === "failed" || t.status === "rejected" ? "err" : "warn";
+                const files = (t.savedFiles || []).map((f) => `<div><code>${esc(f)}</code></div>`).join("") || "-";
+                const tok = `${(t.usage?.totalTokens || 0).toLocaleString()} tok · ${t.latencyMs || 0}ms`;
+                const preview = t.resultPreview ? `<details style="margin-top:4px"><summary>Preview hasil</summary><pre style="white-space:pre-wrap;max-height:160px;overflow:auto">${esc(t.resultPreview)}</pre></details>` : "";
+                const reviewBtns = t.delegated
+                  ? `<button class="btn" style="padding:3px 8px;font-size:11px" onclick="reviewDelegated('${esc(t.taskId)}','approved')">Approve</button> <button class="btn warn" style="padding:3px 8px;font-size:11px" onclick="reviewDelegated('${esc(t.taskId)}','rejected')">Reject</button>`
+                  : `<span class="meta">Main Agent</span>`;
+                return `<tr>
+                  <td>${esc((t.completedAt || t.startedAt || "").slice(0, 19).replace("T", " "))}</td>
+                  <td><b>${esc(t.title)}</b><div class="meta">${esc(t.taskType)} · ${esc(t.summary || "")}</div>${preview}</td>
+                  <td><b>${esc(t.assignedWorker)}</b><div class="meta">${esc(t.model || "-")}</div></td>
+                  <td><span class="pill ${badgeCls}">${esc(t.status)}</span><div class="meta">${esc(t.reviewStatus || "-")}</div></td>
+                  <td>${tok}${files}</td>
+                  <td>${reviewBtns}</td>
+                </tr>`;
+              })
+              .join("")}</tbody></table>`
+          : "Belum ada riwayat delegasi.";
+      } catch (e) {
+        document.getElementById("delHistoryWrap").innerHTML = `<span class="err-msg">Gagal memuat delegasi: ${esc(e.message)}</span>`;
+      }
+    }
+
+    async function dispatchDelegationTask() {
+      const btn = document.getElementById("delDispatchBtn");
+      const msg = document.getElementById("delDispatchMsg");
+      const taskType = document.getElementById("delTaskType").value;
+      const title = document.getElementById("delTitle").value.trim() || `Task ${taskType}`;
+      const outDir = document.getElementById("delOutDir").value.trim();
+      const prompt = document.getElementById("delPrompt").value.trim();
+      if (!prompt) { msg.textContent = "Instruksi task wajib diisi."; return; }
+      btn.disabled = true;
+      msg.textContent = "Mengirim task melalui Task Router...";
+      try {
+        const r = await apiFetch("/api/delegation/dispatch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ taskType, title, outDir, prompt }),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || "Dispatch gagal");
+        msg.textContent = d.delegated
+          ? `Selesai didelegasikan ke ${d.worker} (${d.task?.model}) · Status: ${d.task?.status} · Files: ${(d.savedFiles || []).join(", ") || "-"}`
+          : `Tetap ditangani Antigravity (Neon): ${d.decision?.reason}`;
+        await loadDelegation(false);
+      } catch (e) {
+        msg.textContent = `Error: ${e.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function reviewDelegated(taskId, status) {
+      try {
+        await apiFetch("/api/delegation/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ taskId, status }),
+        });
+        await loadDelegation(false);
+      } catch (e) {
+        alert("Gagal update review: " + e.message);
       }
     }
 

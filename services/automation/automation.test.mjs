@@ -5,12 +5,17 @@ import path from "node:path";
 import test from "node:test";
 import {
   canPublishToday,
+  cleanupPublishedEpisodeMedia,
   enqueueTopic,
+  getEditorialNotesPath,
+  loadEditorialNotes,
   loadQueueState,
   publishNextFromStock,
   registerStockItem,
   resolveConfiguredPlatforms,
+  saveEditorialNotes,
   saveQueueState,
+  setStockItemStatus,
   shouldProduceMore,
 } from "./stockQueue.mjs";
 import { startLocalMediaServer } from "./ephemeralMediaHost.mjs";
@@ -20,6 +25,7 @@ import {
   selectEpisodePattern,
 } from "./patternDiversity.mjs";
 import { produceNextEpisode } from "./productionWorker.mjs";
+import { buildVisionRepairPrompt, runVisionQaGate } from "./visionQaGate.mjs";
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "kokisoyo-auto-test-"));
@@ -84,22 +90,33 @@ test("shouldProduceMore enforces maxStock pause and resumeBelowStock hysteresis"
   assert.equal(state.productionPausedByStock, false);
 });
 
-test("canPublishToday enforces WIB upload window and dailyPublishLimit", () => {
+test("canPublishToday enforces WIB upload window, publish cooldown, and dailyPublishLimit=3", () => {
   const state = loadQueueState("/tmp/nonexistent-kokisoyo-state.json");
   state.stock = [{ slug: "ep1", status: "ready" }];
 
-  // 10:00 WIB = 03:00 UTC (before 15:00 WIB window)
+  // 06:00 WIB = 23:00 UTC prev day (before 08:00 WIB window)
+  const earlyMorning = canPublishToday(state, new Date("2026-11-26T23:00:00Z"));
+  assert.equal(earlyMorning.publish, false);
+  assert.match(earlyMorning.reason, /before_publish_window/);
+
+  // 10:00 WIB = 03:00 UTC (inside 08:00+ WIB window)
   const morning = canPublishToday(state, new Date("2026-11-27T03:00:00Z"));
-  assert.equal(morning.publish, false);
-  assert.match(morning.reason, /before_publish_window/);
+  assert.equal(morning.publish, true);
 
-  // 16:00 WIB = 09:00 UTC (inside window)
-  const afternoon = canPublishToday(state, new Date("2026-11-27T09:00:00Z"));
-  assert.equal(afternoon.publish, true);
+  // Publishing 1st at 10:00 WIB triggers cooldown 60m later (< 150m gap)
+  state.publishedHistory.push({ slug: "ep0", publishedAt: "2026-11-27T03:00:00Z" });
+  const cooling = canPublishToday(state, new Date("2026-11-27T04:00:00Z"));
+  assert.equal(cooling.publish, false);
+  assert.match(cooling.reason, /publish_cooldown/);
 
-  // After publishing 1 today, blocks second publish on same WIB day
-  state.publishedHistory.push({ slug: "ep0", publishedAt: "2026-11-27T08:30:00Z" });
-  const capped = canPublishToday(state, new Date("2026-11-27T09:00:00Z"));
+  // After 160m (12:40 WIB), 2nd post is allowed; after 3 posts, daily limit caps
+  const slot2 = canPublishToday(state, new Date("2026-11-27T05:40:00Z"));
+  assert.equal(slot2.publish, true);
+  state.publishedHistory.push(
+    { slug: "ep1", publishedAt: "2026-11-27T05:40:00Z" },
+    { slug: "ep2", publishedAt: "2026-11-27T08:40:00Z" }
+  );
+  const capped = canPublishToday(state, new Date("2026-11-27T12:00:00Z"));
   assert.equal(capped.publish, false);
   assert.match(capped.reason, /daily_limit_reached/);
 });
@@ -127,6 +144,7 @@ test("publishNextFromStock executes 5-Step YouTube SOP and persists history", as
     const statePath = path.join(tmpDir, "queue_state.json");
     const state = loadQueueState(statePath);
     state.config.enableHumanJitter = false;
+    state.config.publishSlotsLocal = [19];
     const reg = registerStockItem(state, { slug: "ep_test", jobDir });
     assert.equal(reg.added, true);
     saveQueueState(statePath, state);
@@ -193,6 +211,73 @@ test("publishNextFromStock executes 5-Step YouTube SOP and persists history", as
     assert.equal(updated.stock[0].status, "published");
     assert.equal(updated.publishedHistory.length, 1);
     assert.ok(fs.existsSync(path.join(jobDir, "youtube_publish.json")));
+    // Auto-cleanup removes heavy MP4s after successful publish while keeping metadata & thumbnails
+    assert.equal(res.cleanup?.cleaned, true);
+    assert.equal(fs.existsSync(mp4Path), false);
+    assert.equal(fs.existsSync(path.join(jobDir, "rahasia-kapal-selam-anti-penyok.mp4")), false);
+    assert.ok(fs.existsSync(path.join(abDir, "thumb_A_main.jpg")));
+    assert.ok(fs.existsSync(path.join(jobDir, "social_pack.json")));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("cleanupPublishedEpisodeMedia removes heavy media dirs/files and keeps metadata", () => {
+  const tmpDir = makeTempDir();
+  try {
+    const jobDir = path.join(tmpDir, "out", "ep_sample");
+    const qaDir = path.join(jobDir, "qa");
+    const stillsDir = path.join(jobDir, "proof_stills");
+    const pubAudioDir = path.join(tmpDir, "public", "episodes", "ep_sample");
+    fs.mkdirSync(qaDir, { recursive: true });
+    fs.mkdirSync(stillsDir, { recursive: true });
+    fs.mkdirSync(pubAudioDir, { recursive: true });
+
+    fs.writeFileSync(path.join(jobDir, "ep_sample_1080p.mp4"), Buffer.alloc(10_000, 2));
+    fs.writeFileSync(path.join(jobDir, "voiceover.mp3"), Buffer.alloc(2_000, 3));
+    fs.writeFileSync(path.join(qaDir, "sheet_0000.jpg"), Buffer.alloc(500, 4));
+    fs.writeFileSync(path.join(stillsDir, "frame_0.jpg"), Buffer.alloc(500, 5));
+    fs.writeFileSync(path.join(pubAudioDir, "audio_mix.m4a"), Buffer.alloc(1_500, 6));
+    fs.writeFileSync(path.join(jobDir, "youtube_publish.json"), "{}");
+    fs.writeFileSync(path.join(jobDir, "thumbnail_9x16.jpg"), "THUMB");
+
+    const res = cleanupPublishedEpisodeMedia({ jobDir, slug: "ep_sample" });
+    assert.equal(res.cleaned, true);
+    assert.ok(res.freedBytes >= 14_500);
+    assert.equal(fs.existsSync(path.join(jobDir, "ep_sample_1080p.mp4")), false);
+    assert.equal(fs.existsSync(path.join(jobDir, "voiceover.mp3")), false);
+    assert.equal(fs.existsSync(qaDir), false);
+    assert.equal(fs.existsSync(stillsDir), false);
+    assert.equal(fs.existsSync(pubAudioDir), false);
+    assert.ok(fs.existsSync(path.join(jobDir, "youtube_publish.json")));
+    assert.ok(fs.existsSync(path.join(jobDir, "thumbnail_9x16.jpg")));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("setStockItemStatus and blockedPublishSlugs prevent skipped episode from publishing", () => {
+  const tmpDir = makeTempDir();
+  try {
+    const statePath = path.join(tmpDir, "queue_state.json");
+    const state = loadQueueState(statePath);
+    state.stock.push(
+      { slug: "ep_lidah_kucing", status: "ready" },
+      { slug: "ep_efek_lotus_daun", status: "ready" }
+    );
+    const notesPath = getEditorialNotesPath(statePath);
+    const notes = loadEditorialNotes(notesPath);
+    notes.blockedPublishSlugs.push("ep_lidah_kucing");
+    saveEditorialNotes(notesPath, notes);
+
+    // Even if stock status were still "ready", blockedPublishSlugs skips it!
+    const pick1 = canPublishToday(state, new Date("2026-11-27T09:00:00Z"), loadEditorialNotes(notesPath).blockedPublishSlugs);
+    assert.equal(pick1.publish, true);
+    assert.equal(pick1.nextItem.slug, "ep_efek_lotus_daun");
+
+    const setRes = setStockItemStatus(state, { slug: "ep_lidah_kucing", status: "skipped", reason: "user_cancel" });
+    assert.equal(setRes.ok, true);
+    assert.equal(state.stock[0].status, "skipped");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -287,5 +372,103 @@ test("patternDiversity rotates non-repeating archetypes/moods and allocateStrict
   for (const s of strict) {
     const durFrames = s.end - s.start;
     assert.ok(durFrames <= 120, `Shot ${s.id} exceeded 4.0s (${durFrames} frames)`);
+  }
+});
+
+test("runVisionQaGate fails closed on critical defects or low score and passes clean grids", async () => {
+  const tmpDir = makeTempDir();
+  try {
+    const gridPath = path.join(tmpDir, "grid_check_1.jpg");
+    fs.writeFileSync(gridPath, Buffer.from("FAKE_JPEG"));
+
+    // 1. Missing file fails closed
+    const missingRes = await runVisionQaGate({
+      gridCheckPath: path.join(tmpDir, "missing.jpg"),
+      slug: "ep_test",
+    });
+    assert.equal(missingRes.passed, false);
+    assert.equal(missingRes.criticalCount, 1);
+
+    // 2. Critical defect forces passed=false EVEN if model claimed passed=true & score=8.0
+    const failFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                passed: true,
+                score: 8.0,
+                summary: "Man clips through table",
+                defects: [
+                  {
+                    frame: "frame_440",
+                    severity: "critical",
+                    category: "clipping",
+                    detail: "Man intersects grey table",
+                    fixInstruction: "Move table to z=-3.2",
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    });
+
+    const failRes = await runVisionQaGate({
+      gridCheckPath: gridPath,
+      slug: "ep_test",
+      topic: "Test topic",
+      env: { AGYBRIDGE_RENDER_URL: "https://mock.local", AGYBRIDGE_RENDER_API_KEY: "k" },
+      fetchImpl: failFetch,
+    });
+    assert.equal(failRes.passed, false);
+    assert.equal(failRes.criticalCount, 1);
+    assert.ok(fs.existsSync(path.join(tmpDir, "vision_qa_report.json")));
+
+    const repairPrompt = buildVisionRepairPrompt({
+      rootDir: tmpDir,
+      slug: "ep_test",
+      compositionId: "EpTestShort",
+      qaReport: failRes,
+      round: 1,
+    });
+    assert.match(repairPrompt, /frame_440/);
+    assert.match(repairPrompt, /Move table to z=-3.2/);
+
+    // 3. Clean grid with score >= 7.5 and 0 critical defects passes
+    const passFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                passed: true,
+                score: 8.6,
+                summary: "Clean grounded cinematic frames",
+                defects: [],
+              }),
+            },
+          },
+        ],
+      }),
+    });
+
+    const passRes = await runVisionQaGate({
+      gridCheckPath: gridPath,
+      slug: "ep_test",
+      topic: "Test topic",
+      env: { AGYBRIDGE_RENDER_URL: "https://mock.local", AGYBRIDGE_RENDER_API_KEY: "k" },
+      fetchImpl: passFetch,
+    });
+    assert.equal(passRes.passed, true);
+    assert.equal(passRes.score, 8.6);
+    assert.equal(passRes.criticalCount, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

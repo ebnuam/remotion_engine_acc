@@ -958,3 +958,13 @@ ban pesawat
     ]
   );
 });
+
+test("Supertonic adapter registers cleanly and passes validateConfig", async () => {
+  const { createDefaultTTSRouter, TTS_PROVIDERS } = await import("./index.mjs");
+  const router = createDefaultTTSRouter({ env: { TTS_CACHE_ENABLED: "false" } });
+  assert.ok(router.listProviders().includes(TTS_PROVIDERS.SUPERTONIC));
+  const check = router.validateConfig({ mode: "draft", provider: "supertonic" });
+  assert.equal(check.ok, true);
+  assert.equal(check.capabilities.supportsIndonesian, true);
+  assert.equal(router.estimateCost({ mode: "draft", provider: "supertonic", text: "Halo dunia" }).estimatedCostUsd, 0);
+});

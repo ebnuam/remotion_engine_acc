@@ -9,49 +9,47 @@
 export const STORY_ARCHETYPES = Object.freeze([
   {
     id: "direct_contradiction",
-    label: "Kontradiksi Langsung",
+    label: "Kontradiksi Langsung (Tunda Jawaban Inti)",
     hookRule: "Mulai dengan 1 kalimat fakta kontradiktif yang menabrak intuisi umum (tanpa kata tanya 'Tahukah kamu').",
-    pacingRule: "Pernyataan mengejutkan -> kenapa intuisi kita salah -> bukti mekanisme fisika/biologi -> payoff konkret.",
+    pacingRule: "Pernyataan ekstrem (0-3s) -> kenapa intuisi umum gagal -> open loop tengah ('tapi bukan itu kunci utamanya') -> ungkap jawaban inti di 25% akhir -> payoff cepat tanpa kalimat pamitan.",
   },
   {
     id: "scale_comparison",
-    label: "Perbandingan Skala Ekstrem",
-    hookRule: "Mulai dengan perbandingan angka/ukuran ekstrem benda sehari-hari vs fenomena ekstrem.",
-    pacingRule: "Skala visual raksasa/mikro -> zoom-in ke komponen kunci -> simulasi beban nyata -> kesimpulan tajam.",
+    label: "Perbandingan Skala Ekstrem (Tunda Jawaban Inti)",
+    hookRule: "Mulai dengan perbandingan angka/ukuran ekstrem benda sehari-hari vs beban raksasa.",
+    pacingRule: "Skala visual raksasa (0-3s) -> konsekuensi beban -> pangkas teori panjang, sisipkan open loop -> bongkar mekanisme penahannya di 25% akhir -> payoff cepat tanpa pamitan.",
   },
   {
     id: "what_if_failure",
     label: "Skenario Gagal & Solusi Rekayasa",
-    hookRule: "Mulai dengan menunjukkan apa yang terjadi jika sistem pengamannya gagal/dihilangkan di detik 0-2.",
-    pacingRule: "Konsekuensi kegagalan -> bedah fitur pengaman langkah demi langkah -> uji kondisi ekstrem -> hasil aman.",
+    hookRule: "Mulai dengan menunjukkan apa yang terjadi jika sistem pengamannya gagal/dihilangkan di detik 0-3.",
+    pacingRule: "Konsekuensi kegagalan (0-3s) -> pengaman tahap 1 (open loop: 'tapi itu belum cukup') -> bongkar rahasia pengaman utama di 25% akhir -> hasil aman tanpa pamitan.",
   },
   {
     id: "layer_cutaway",
-    label: "Bedah Lapisan (Cutaway Dokumenter)",
+    label: "Bedah Lapisan (Cutaway Cepat)",
     hookRule: "Mulai dari tampilan luar yang terlihat biasa saja, lalu belah menembus lapisan dalamnya.",
-    pacingRule: "Luar tampak sederhana -> kupas lapisan 1, 2, 3 -> interaksi antar komponen -> fungsi utuh.",
+    pacingRule: "Luar tampak sederhana (0-3s) -> kupas lapisan 1-2 secara singkat -> open loop ke lapisan terdalam -> ungkap rahasia inti di 25% akhir -> payoff cepat tanpa pamitan.",
   },
   {
     id: "micro_pov",
-    label: "Sudut Pandang Mikro / Kamera Menyelam",
-    hookRule: "Bawa kamera masuk ke celah milimeter, bawah air, atau ruang sempit tempat reaksi terjadi.",
-    pacingRule: "POV ruang sempit -> gaya fisik yang bekerja di titik kontak -> efek berantai ke skala besar -> payoff.",
+    label: "Sudut Pandang Ruang Mesin / Celah Dalam",
+    hookRule: "Bawa kamera masuk ke ruang mesin, bawah lantai, atau celah komponen tempat rekayasa bekerja.",
+    pacingRule: "POV komponen kerja (0-3s) -> gaya fisik di titik kontak -> open loop eskalasi -> ungkap mekanisme kunci di 25% akhir -> payoff cepat tanpa pamitan.",
   },
   {
     id: "engineering_puzzle",
     label: "Teka-Teki Desain & Solusi Cerdas",
     hookRule: "Mulai dari dilema teknis nyata yang tampak mustahil diselesaikan dengan cara biasa.",
-    pacingRule: "Batas fisik masalah -> kenapa cara biasa gagal -> trik desain cerdas -> pembuktian di dunia nyata.",
+    pacingRule: "Batas fisik masalah (0-3s) -> kenapa cara biasa gagal -> open loop ide tak terduga -> bongkar trik rekayasa utamanya di 25% akhir -> pembuktian cepat tanpa pamitan.",
   },
 ]);
 
 export const MUSIC_PRESETS = Object.freeze(["curious_doc", "march_tension", "wonder_calm"]);
+// Daylight-first dominant moods matching 1K+ winner benchmarks & user directive (bright, vivid, real-world).
 export const LIGHTING_MOODS = Object.freeze([
   "day_outdoor",
   "golden_hour",
-  "night_industrial",
-  "studio_macro",
-  "underwater_deep",
 ]);
 export const OPENING_CAMERAS = Object.freeze(["wide", "closeup", "medium"]);
 

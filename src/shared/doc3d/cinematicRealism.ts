@@ -204,6 +204,7 @@ export function createPbrMaterial(
     bumpScale: overrides.bumpScale ?? spec.bumpScale,
     roughness: overrides.roughness ?? spec.roughness,
     metalness: overrides.metalness ?? spec.metalness,
+    envMapIntensity: 0.95,
   });
 }
 
@@ -216,7 +217,11 @@ export interface CinematicRigHandles {
   backgroundHex: string;
 }
 
-export function applyCinematicRig(scene: THREE.Scene, mood: LightingMood = "day_outdoor"): CinematicRigHandles {
+export function applyCinematicRig(
+  scene: THREE.Scene,
+  mood: LightingMood = "day_outdoor",
+  opts: { shadowExtent?: number } = {}
+): CinematicRigHandles {
   const presets: Record<
     LightingMood,
     {
@@ -236,79 +241,79 @@ export function applyCinematicRig(scene: THREE.Scene, mood: LightingMood = "day_
     }
   > = {
     day_outdoor: {
-      bg: "#8eb8d9",
-      fogHex: 0x9ec2dc,
-      fogDensity: 0.0085,
-      hemiSky: 0xd9ecff,
-      hemiGround: 0x5c685e,
-      hemiInt: 0.85,
+      bg: "#7bb8ec",
+      fogHex: 0xaed5f5,
+      fogDensity: 0.0026,
+      hemiSky: 0xe4f1ff,
+      hemiGround: 0x5d675b,
+      hemiInt: 0.86,
       keyColor: 0xfff4e0,
-      keyInt: 2.3,
-      keyPos: [14, 22, 16],
-      fillColor: 0x9cc4e8,
-      fillInt: 0.65,
-      rimColor: 0xffe6ba,
-      rimInt: 0.85,
+      keyInt: 2.95,
+      keyPos: [20, 30, 22],
+      fillColor: 0xa8d0f5,
+      fillInt: 0.78,
+      rimColor: 0xffe4bd,
+      rimInt: 1.15,
     },
     golden_hour: {
-      bg: "#d99262",
-      fogHex: 0xd8966b,
-      fogDensity: 0.011,
-      hemiSky: 0xffd0a1,
-      hemiGround: 0x45352c,
-      hemiInt: 0.75,
-      keyColor: 0xffa65c,
-      keyInt: 2.55,
-      keyPos: [-18, 9, 14],
-      fillColor: 0x6f8fb8,
-      fillInt: 0.55,
-      rimColor: 0xffc77a,
-      rimInt: 1.25,
+      bg: "#e29a68",
+      fogHex: 0xe6a87c,
+      fogDensity: 0.0030,
+      hemiSky: 0xffd7ad,
+      hemiGround: 0x503d32,
+      hemiInt: 0.82,
+      keyColor: 0xffae61,
+      keyInt: 3.15,
+      keyPos: [-22, 15, 20],
+      fillColor: 0x80a2d1,
+      fillInt: 0.72,
+      rimColor: 0xffcf87,
+      rimInt: 1.45,
     },
     night_industrial: {
-      bg: "#0e1928",
-      fogHex: 0x101c2c,
-      fogDensity: 0.014,
-      hemiSky: 0x3b587a,
-      hemiGround: 0x11151c,
-      hemiInt: 0.55,
-      keyColor: 0xfff0cc,
-      keyInt: 2.4,
-      keyPos: [8, 16, 12],
-      fillColor: 0x3d74b8,
-      fillInt: 0.75,
-      rimColor: 0xffaa44,
-      rimInt: 1.3,
+      bg: "#15263d",
+      fogHex: 0x172942,
+      fogDensity: 0.0040,
+      hemiSky: 0x587ba6,
+      hemiGround: 0x1b232d,
+      hemiInt: 0.82,
+      keyColor: 0xfff0d1,
+      keyInt: 2.85,
+      keyPos: [12, 20, 16],
+      fillColor: 0x5284c7,
+      fillInt: 0.92,
+      rimColor: 0xffb85c,
+      rimInt: 1.55,
     },
     studio_macro: {
-      bg: "#161d24",
-      fogHex: 0x161d24,
-      fogDensity: 0.006,
-      hemiSky: 0xd8e4f2,
-      hemiGround: 0x262b30,
-      hemiInt: 0.7,
+      bg: "#1e2833",
+      fogHex: 0x1e2833,
+      fogDensity: 0.0028,
+      hemiSky: 0xdde8f5,
+      hemiGround: 0x2e353b,
+      hemiInt: 0.78,
       keyColor: 0xffffff,
-      keyInt: 2.2,
-      keyPos: [10, 14, 12],
-      fillColor: 0x8fb8e6,
-      fillInt: 0.8,
-      rimColor: 0xffd7a8,
-      rimInt: 1.35,
+      keyInt: 2.65,
+      keyPos: [10, 15, 13],
+      fillColor: 0x98bee8,
+      fillInt: 0.85,
+      rimColor: 0xffdfb8,
+      rimInt: 1.45,
     },
     underwater_deep: {
-      bg: "#0a2c40",
-      fogHex: 0x0b344c,
-      fogDensity: 0.024,
-      hemiSky: 0x45b4d6,
-      hemiGround: 0x081a24,
-      hemiInt: 0.9,
-      keyColor: 0x8ef0ff,
-      keyInt: 1.9,
-      keyPos: [4, 24, 6],
-      fillColor: 0x1c6a8c,
-      fillInt: 0.7,
-      rimColor: 0x7ae2ff,
-      rimInt: 1.1,
+      bg: "#104c6b",
+      fogHex: 0x125475,
+      fogDensity: 0.0060,
+      hemiSky: 0x62cbe8,
+      hemiGround: 0x102d3b,
+      hemiInt: 1.0,
+      keyColor: 0xa6f4ff,
+      keyInt: 2.55,
+      keyPos: [6, 26, 8],
+      fillColor: 0x3288ad,
+      fillInt: 0.9,
+      rimColor: 0x8ae8ff,
+      rimInt: 1.35,
     },
   };
 
@@ -321,7 +326,17 @@ export function applyCinematicRig(scene: THREE.Scene, mood: LightingMood = "day_
   keyLight.position.set(p.keyPos[0], p.keyPos[1], p.keyPos[2]);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.bias = -0.0005;
+  // Wide directional shadow frustum so full buildings, bridges & workers cast crisp soft shadows (fixes flat lighting!)
+  const ext = Math.max(12, Math.min(80, opts.shadowExtent ?? 34));
+  keyLight.shadow.camera.left = -ext;
+  keyLight.shadow.camera.right = ext;
+  keyLight.shadow.camera.top = ext;
+  keyLight.shadow.camera.bottom = -ext;
+  keyLight.shadow.camera.near = 1.0;
+  keyLight.shadow.camera.far = ext * 4.5;
+  keyLight.shadow.bias = -0.00045;
+  keyLight.shadow.normalBias = 0.038;
+  keyLight.shadow.radius = 2.4;
 
   const fillLight = new THREE.DirectionalLight(p.fillColor, p.fillInt);
   fillLight.position.set(-p.keyPos[0] * 0.8, p.keyPos[1] * 0.5, -p.keyPos[2] * 0.6);
@@ -337,9 +352,120 @@ export function applyCinematicRig(scene: THREE.Scene, mood: LightingMood = "day_
   return { group, keyLight, fillLight, rimLight, hemiLight, backgroundHex: p.bg };
 }
 
+/** Perlin quintic smootherstep for silky filmic camera ease-in / ease-out (zero robotic linear snapping). */
+export function smootherstep(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * c * (c * (c * 6 - 15) + 10);
+}
+
+export interface CameraPose {
+  pos: [number, number, number];
+  look: [number, number, number];
+  fov?: number;
+  rollDeg?: number;
+}
+
+/**
+ * Smoothly interpolates between two camera poses using smootherstep easing,
+ * dynamic near-plane anti-clipping, and optional 7-frame decaying impact shake.
+ */
+export function interpolateCameraPose(
+  camera: THREE.PerspectiveCamera,
+  from: CameraPose,
+  to: CameraPose,
+  rawT: number,
+  opts: {
+    impactFrame?: number; // frames elapsed since impact (0..7 triggers subtle decaying flip-shake)
+    impactStrength?: number;
+    minCameraY?: number;
+  } = {}
+): { distance: number } {
+  const u = smootherstep(rawT);
+  const px = from.pos[0] + (to.pos[0] - from.pos[0]) * u;
+  const rawPy = from.pos[1] + (to.pos[1] - from.pos[1]) * u;
+  const py = opts.minCameraY !== undefined ? Math.max(opts.minCameraY, rawPy) : rawPy;
+  const pz = from.pos[2] + (to.pos[2] - from.pos[2]) * u;
+
+  const lx = from.look[0] + (to.look[0] - from.look[0]) * u;
+  const ly = from.look[1] + (to.look[1] - from.look[1]) * u;
+  const lz = from.look[2] + (to.look[2] - from.look[2]) * u;
+
+  let kickY = 0;
+  let kickX = 0;
+  if (opts.impactFrame !== undefined && opts.impactFrame >= 0 && opts.impactFrame < 8) {
+    const decay = Math.pow(1 - opts.impactFrame / 8, 2);
+    const sign = opts.impactFrame % 2 === 0 ? 1 : -1;
+    const amp = (opts.impactStrength ?? 0.14) * decay;
+    kickY = sign * amp;
+    kickX = -sign * amp * 0.55;
+  }
+
+  const dist = Math.hypot(px - lx, py - ly, pz - lz);
+  camera.fov = (from.fov ?? 36) + ((to.fov ?? from.fov ?? 36) - (from.fov ?? 36)) * u;
+  camera.aspect = 9 / 16;
+  // Dynamic near-plane clamping eliminates near-clip wall slicing on close-ups!
+  camera.near = Math.max(0.05, Math.min(0.24, dist * 0.015));
+  camera.far = Math.max(480, dist * 20);
+  camera.position.set(px + kickX, py + kickY, pz);
+  camera.lookAt(lx, ly, lz);
+
+  const rollDeg = (from.rollDeg ?? 0) + ((to.rollDeg ?? 0) - (from.rollDeg ?? 0)) * u;
+  if (Math.abs(rollDeg) > 0.01) {
+    camera.rotateZ((rollDeg * Math.PI) / 180);
+  }
+  (camera.userData as { heroFocusDistance?: number }).heroFocusDistance = dist;
+  camera.updateProjectionMatrix();
+  return { distance: dist };
+}
+
+const _guardRay = new THREE.Raycaster();
+const _guardDir = new THREE.Vector3();
+const _guardTarget = new THREE.Vector3();
+
+/**
+ * Sight-line & anti-clipping camera guard:
+ * Casts a ray from `target` to `camera.position` against solid occluders.
+ * If a wall/beam sits between the hero and lens (or within `minClearance`), smoothly pulls
+ * the camera forward into clear line-of-sight and clamps `camera.near` to prevent geometry slicing!
+ */
+export function applyCameraSightlineGuard(
+  camera: THREE.PerspectiveCamera,
+  target: [number, number, number],
+  occluders: THREE.Object3D[],
+  minClearance = 0.85,
+  ignoreWithinTargetRadius = 0
+): { adjusted: boolean; distance: number } {
+  _guardTarget.set(target[0], target[1], target[2]);
+  _guardDir.subVectors(camera.position, _guardTarget);
+  const fullDist = _guardDir.length();
+  if (fullDist < 0.25 || occluders.length === 0) {
+    return { adjusted: false, distance: fullDist };
+  }
+  _guardDir.divideScalar(fullDist);
+  _guardRay.set(_guardTarget, _guardDir);
+  _guardRay.near = Math.max(0.15, ignoreWithinTargetRadius);
+  _guardRay.far = fullDist + minClearance;
+
+  const hits = _guardRay.intersectObjects(occluders, true);
+  for (const h of hits) {
+    if (!h.object.visible) continue;
+    // Ignore ground-only planes or sky domes tagged userData.ignoreSightline
+    if ((h.object.userData as { ignoreSightline?: boolean })?.ignoreSightline) continue;
+    if (h.distance < fullDist - 0.1) {
+      const safeDist = Math.max(ignoreWithinTargetRadius + 0.65, h.distance - minClearance);
+      camera.position.copy(_guardTarget).addScaledVector(_guardDir, safeDist);
+      camera.near = Math.max(0.04, Math.min(0.18, safeDist * 0.02));
+      camera.lookAt(_guardTarget);
+      camera.updateProjectionMatrix();
+      return { adjusted: true, distance: safeDist };
+    }
+  }
+  return { adjusted: false, distance: fullDist };
+}
+
 /**
  * Places a PerspectiveCamera to frame a 3D hero bounding box safely inside 9:16 portrait bounds
- * (guaranteed >= 16% margin on all sides so nothing clips off edges or gets hidden behind Shorts UI).
+ * with smooth cinematic parallax orbit, gentle crane lift, dynamic anti-clip near plane, and auto-DOF focus metadata.
  */
 export function frameHeroSafe9x16(
   camera: THREE.PerspectiveCamera,
@@ -349,15 +475,19 @@ export function frameHeroSafe9x16(
     shotType?: ShotType;
     azimuthDeg?: number;
     elevationDeg?: number;
+    elevationDriftDeg?: number; // subtle vertical crane arc for true 3D parallax
     marginPercent?: number;
     fovDeg?: number;
     progress?: number; // 0..1 within shot for smooth cinematic creeping motion
-    dollyFactor?: number; // e.g. -0.08 pushes in 8% over the shot
-    orbitDeg?: number; // e.g. 6 rotates 6 deg smoothly over the shot
+    dollyFactor?: number; // e.g. -0.09 pushes in 9% over the shot
+    orbitDeg?: number; // e.g. 12 deg smooth parallax orbit across foreground/midground/background
+    parallaxTruckX?: number; // subtle lateral camera truck offset for foreground/background parallax
+    minCameraY?: number; // prevents camera dipping below ground plane
+    occluders?: THREE.Object3D[]; // optional sight-line occluders to prevent wall clipping
   } = {}
 ): { distance: number } {
   const fovDeg = Math.min(44, Math.max(32, opts.fovDeg ?? 38));
-  const marginPercent = Math.max(0.16, Math.min(0.32, opts.marginPercent ?? 0.2));
+  const marginPercent = Math.max(0.18, Math.min(0.32, opts.marginPercent ?? 0.22));
   const framing = calcCameraDistance({
     objectWidth: Math.max(0.5, bounds.width),
     objectHeight: Math.max(0.5, bounds.height),
@@ -368,20 +498,36 @@ export function frameHeroSafe9x16(
     shotType: opts.shotType ?? "wide",
   });
 
-  const t = Math.max(0, Math.min(1, opts.progress ?? 0));
-  const dist = framing.distance * (1 + (opts.dollyFactor ?? -0.06) * t);
-  const azRad = (((opts.azimuthDeg ?? 24) + (opts.orbitDeg ?? 5) * t) * Math.PI) / 180;
-  const elRad = ((opts.elevationDeg ?? 14) * Math.PI) / 180;
+  const rawT = Math.max(0, Math.min(1, opts.progress ?? 0));
+  // Perlin quintic smootherstep ease-in/ease-out (silky cinematic camera, never robotic linear!)
+  const easeT = smootherstep(rawT);
 
-  const cx = target[0] + Math.sin(azRad) * Math.cos(elRad) * dist;
-  const cy = target[1] + Math.sin(elRad) * dist;
+  const dist = framing.distance * (1 + (opts.dollyFactor ?? -0.08) * easeT);
+  const orbitSpan = opts.orbitDeg ?? 11;
+  const azRad = (((opts.azimuthDeg ?? 24) + orbitSpan * (easeT - 0.5)) * Math.PI) / 180;
+  const elDeg = (opts.elevationDeg ?? 14) + (opts.elevationDriftDeg ?? 2.0) * (easeT - 0.5);
+  const elRad = (elDeg * Math.PI) / 180;
+  const truckX = (opts.parallaxTruckX ?? 0) * (easeT - 0.5);
+
+  const cx = target[0] + Math.sin(azRad) * Math.cos(elRad) * dist + truckX;
+  const rawCy = target[1] + Math.sin(elRad) * dist;
+  const cy = opts.minCameraY !== undefined ? Math.max(opts.minCameraY, rawCy) : rawCy;
   const cz = target[2] + Math.cos(azRad) * Math.cos(elRad) * dist;
 
   camera.fov = fovDeg;
   camera.aspect = 9 / 16;
+  // Dynamic near-plane clamping eliminates near-clip slicing on steel joints & walls!
+  camera.near = Math.max(0.05, Math.min(0.24, dist * 0.015));
+  camera.far = Math.max(480, dist * 20);
   camera.position.set(cx, cy, cz);
   camera.lookAt(target[0], target[1], target[2]);
+  (camera.userData as { heroFocusDistance?: number }).heroFocusDistance = dist;
   camera.updateProjectionMatrix();
+
+  if (opts.occluders && opts.occluders.length > 0) {
+    const guarded = applyCameraSightlineGuard(camera, target, opts.occluders);
+    return { distance: guarded.distance };
+  }
 
   return { distance: dist };
 }

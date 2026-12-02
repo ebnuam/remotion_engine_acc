@@ -24,6 +24,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createAIRouter, loadEnvFile } from "../ai-gateway/index.mjs";
 import { createDefaultTTSRouter } from "../tts-gateway/index.mjs";
+import { sanitizeScriptForVoiceOver } from "../tts-gateway/textNormalizer.mjs";
 import { createElevenLabsAdapter } from "../tts-gateway/providers/elevenLabsAdapter.mjs";
 import { runPipeline } from "../pipeline/orchestrator.mjs";
 import {
@@ -31,6 +32,8 @@ import {
   enqueueTopic,
   findPrimaryThumbnail,
   findReadyVideoInDir,
+  getEditorialNotesPath,
+  loadEditorialNotes,
   loadQueueState,
   pickNextQueuedTopic,
   registerStockItem,
@@ -43,6 +46,7 @@ import {
   recordEpisodePattern,
   selectEpisodePattern,
 } from "./patternDiversity.mjs";
+import { buildVisionRepairPrompt, runVisionQaGate } from "./visionQaGate.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -144,11 +148,13 @@ export async function scoutTopics({
     });
 
   const prompt = [
-    `Buat ${count} ide topik YouTube Shorts edukasi sains/teknik/alam/fenomena sehari-hari untuk channel "Kok Iso Yo?".`,
-    "Syarat wajib:",
-    "- Bahasa Indonesia santai dan memancing rasa penasaran (bukan judul akademis).",
-    "- Kuat divisualisasikan secara 3D PBR realistis (cutaway mesin, teknik sipil, alam, fisika, transportasi, biologi makro).",
-    "- Durasi bahasan pas untuk 65-80 detik dengan cerita utuh 1 video.",
+    `Buat ${count} ide topik YouTube Shorts edukasi REKAYASA, TEKNIK, MESIN, TRANSPORTASI & INFRASTRUKTUR untuk channel "Kok Iso Yo?".`,
+    "Syarat wajib (berdasarkan data YouTube Studio: Jembatan Laut 66,1% & Ban Pesawat 64,8% stayed-to-watch vs konservasi 30-34%):",
+    "- FOKUS 100% KE POIN 2 (Rekayasa/Sains Terapan): teknik sipil (jembatan, terowongan, bendungan, gedung pencakar langit), transportasi (pesawat, kereta cepat, kapal raksasa, truk), dan mekanisme mesin sehari-hari (eskalator, lift, rem, turbin, lampu lalu lintas).",
+    "- DILARANG topik konservasi/hewan/biologi lambat atau benda mikroskopik polos di ruang kosong tanpa aksi manusia.",
+    "- Bahasa Indonesia santai dan memancing rasa penasaran spontan (bukan judul akademis).",
+    "- WAJIB kuat divisualisasikan di lingkungan 3D sehari-hari yang cerah, ramai, dan punya KARAKTER MANUSIA beraksi (insinyur berhelm, mekanik, sopir, pilot, penumpang, warga).",
+    "- Durasi bahasan super padat & nendang untuk sweet spot retensi 40-48 detik (looping, tanpa penjelasan bertele-tele).",
     existingTitles.length > 0
       ? `- JANGAN ulangi atau mirip dengan topik berikut: ${existingTitles.join(" | ")}`
       : "",
@@ -161,14 +167,14 @@ export async function scoutTopics({
   try {
     res = await aiRouter.chatCompletion({
       task: "post_copy",
-      model: env.AI_STANDARD_MODEL || env.AGYBRIDGE_DEFAULT_MODEL || "gemini-2.5-flash",
+      model: env.AI_DELEGATED_MODEL || env.AI_STANDARD_MODEL || env.AGYBRIDGE_DEFAULT_MODEL || "gemini-4-hydrogen-high",
       messages: [{ role: "user", content: prompt }],
       temperature: 0.7,
     });
   } catch {
     res = await aiRouter.chatCompletion({
       task: "creative_director",
-      model: env.AI_PREMIUM_MODEL || "gemini-4-hydrogen-high",
+      model: env.AI_PREMIUM_MODEL || "gemini-4-neon-high",
       messages: [{ role: "user", content: prompt }],
       temperature: 0.7,
     });
@@ -199,6 +205,7 @@ export async function generateEpisodeBlueprint({
   slug,
   outDir,
   pattern = null,
+  evaluationNotes = [],
   env = process.env,
   envFile = undefined,
   router = undefined,
@@ -209,10 +216,10 @@ export async function generateEpisodeBlueprint({
   const blueprintPath = path.join(outDir, "blueprint.json");
   const existingShotsPath = path.join(outDir, "shots.json");
 
-  // Reuse valid existing >60s script & shots if already generated (saves tokens!)
+  // Reuse valid existing 40-58s V7 script & shots if already generated (saves tokens!)
   if (fs.existsSync(scriptPath) && fs.existsSync(socialPath) && fs.existsSync(existingShotsPath)) {
     const existingScript = fs.readFileSync(scriptPath, "utf8").trim();
-    if (existingScript.length >= 950) {
+    if (existingScript.length >= 550) {
       try {
         const existingShots = JSON.parse(fs.readFileSync(existingShotsPath, "utf8"));
         const existingSocial = JSON.parse(fs.readFileSync(socialPath, "utf8"));
@@ -223,10 +230,12 @@ export async function generateEpisodeBlueprint({
             shots: shotArr.map((s, i) => ({
               id: s.id || `S${String(i + 1).padStart(2, "0")}`,
               name: s.name || s.title || `Shot ${i + 1}`,
-              durationSec: s.durationSec || Math.max(2.5, ((s.end ?? 90) - (s.start ?? 0)) / 30),
+              spokenPhrase: s.spokenPhrase || "",
+              visualAction: s.visualAction || s.visualBrief || s.name || "",
+              durationSec: s.durationSec || Math.max(2.0, ((s.end ?? 75) - (s.start ?? 0)) / 30),
               mood: s.mood || "day_outdoor",
               cameraType: s.cameraType || "wide",
-              visualBrief: s.visualBrief || s.name || "",
+              visualBrief: s.visualBrief || s.visualAction || s.name || "",
               onScreenLabel: s.onScreenLabel || null,
             })),
             socialPack: existingSocial,
@@ -253,16 +262,34 @@ export async function generateEpisodeBlueprint({
       ].filter(Boolean)
     : [];
 
+  const evalRules =
+    Array.isArray(evaluationNotes) && evaluationNotes.length > 0
+      ? [
+          "CATATAN EVALUASI & PEMBENAHAN TERBARU DARI USER (WAJIB DITERAPKAN):",
+          ...evaluationNotes.slice(-8).map((n, idx) => `${idx + 1}. ${typeof n === "string" ? n : n.text}`),
+        ]
+      : [];
+
   const prompt = [
-    `Buat paket pra-produksi lengkap untuk video edukasi 3D realistis channel "Kok Iso Yo?" dengan topik: "${topic}" (slug: "${slug}").`,
-    "Aturan WAJIB (SANGAT KETAT):",
-    "- Narasi Bahasa Indonesia natural, hidup, dan mengalir untuk durasi 65-82 detik: WAJIB 165-195 kata (1.020-1.350 karakter, TIDAK BOLEH di bawah 980 karakter agar durasi suara pasti DI ATAS 60 detik!). Tanpa salam pembuka klise, hook 0-2 detik langsung memancing penasaran, 1 cerita tuntas.",
-    "- Bagi menjadi 20-24 shot berurutan (`durationSec` masing-masing 2.5 - 4.0 detik, TIDAK ADA shot > 4 detik, total 66-84 detik).",
-    "- Setiap shot wajib punya `id`, `name`, `durationSec`, `visualBrief` (deskripsi objek 3D PBR realistis, cutaway/kamera, pencahayaan `day_outdoor|golden_hour|night_industrial|studio_macro|underwater_deep`, TANPA stick-figure, TANPA kartun anak-anak, TANPA logo koin outro), `cameraType` (`wide|medium|closeup`), dan `onScreenLabel` opsional (maks 4 kata, nol emoji).",
+    `Buat paket pra-produksi V7 lengkap untuk video edukasi teknik 3D channel "Kok Iso Yo?" dengan topik: "${topic}" (slug: "${slug}").`,
+    "Aturan WAJIB PRO V7 RETENSI 75-85%+ & LOOP MULUS:",
+    ...evalRules,
+    "- DURASI SWEET SPOT PADAT 40-48 DETIK (ANTI DROP TENGAH): Narasi Bahasa Indonesia super padat, natural, dan bebas basa-basi: WAJIB 105-135 kata (600-920 karakter, DILARANG kepanjangan di atas 980 karakter!).",
+    "- DILARANG KERAS menyisipkan arahan kamera/animator di dalam `narration` (seperti [CUT], (kamera zoom), 'kamera menyelam...', 'NARATOR:') agar tidak terbaca oleh voiceover!",
+    "- STRUKTUR 5-BEAT LOOPING RETENSI TINGGI:",
+    "  * Detik 0-3: Cold Open Action Hook — langsung mulai di tengah aksi visual kontras + 1 kalimat ekstrem memancing penasaran (tanpa salam/pengantar).",
+    "  * Detik 3-12: Konteks dunia nyata & taruhan (mobil, truk, pekerja, beban ekstrem).",
+    "  * Detik 12-30: 3 eskalasi mekanisme cutaway + analogi sehari-hari dengan OPEN LOOP di tengah.",
+    "  * Detik 30-42: BARU ungkap rahasia/mekanisme kunci paling mengejutkan di 25% akhir.",
+    "  * Detik 42-48: LOOP BUTTON — akhiri dengan klausa yang menyambung mulus secara tata bahasa kembali ke kalimat pertama! DILARANG KERAS kalimat pamitan/outro ('Nah itulah...', 'Terima kasih...', 'Jangan lupa like/subscribe...').",
+    "- SINKRON 1:1 NARASI KE AKSI VISUAL: Bagi menjadi 14-18 shot berurutan (`durationSec` masing-masing 2.0 - 3.2 detik). Setiap shot WAJIB menyertakan `spokenPhrase` (potongan kalimat narasi yang diucapkan saat shot itu) dan `visualAction` (aksi 3D spesifik yang HARUS terjadi di layar persis saat kalimat itu diucapkan, mis. truk melintas, crane mengangkat segmen, kabel meluncur, dongkrak menarik).",
+    "- ATURAN MOOD & LINGKUNGAN BERLAPIS: Minimal 75% shot WAJIB memakai mood cerah (`day_outdoor` atau `golden_hour`) dengan 3 lapisan kedalaman Foreground -> Midground (hero, pekerja aktif di trotoar, mobil/truk di jalan, scaffolding) -> Background (gedung, pohon, bukit, langit biru).",
+    "- Setiap shot wajib punya `id`, `name`, `spokenPhrase`, `visualAction`, `durationSec`, `mood`, `cameraType` (`wide|medium|closeup|low_angle`), `visualBrief`, dan `onScreenLabel` singkat (maks 4 kata penegas kunci, nol emoji).",
+    "- WAJIB sertakan `thumbnailHeadline`: teks besar 3-6 kata gaya penasaran untuk cover profil seragam (contoh: \"JEMBATAN LAYANG TANPA TIANG?!\").",
     ...patternRules,
-    "- Sertakan `socialPack` untuk YouTube Shorts (judul unik non-template maks 90 karakter + `#Shorts`, deskripsi 3 paragraf dengan 2 kalimat pertama kaya keyword SEO, 10-12 tags, categoryId '28'), Facebook Reels (`title`, `description`), dan Instagram Reels (`caption`, `firstComment`).",
+    "- Sertakan `socialPack` untuk YouTube Shorts (judul unik maks 90 karakter + `#Shorts`, deskripsi 3 paragraf SEO, 10-12 tags, categoryId '28'), Facebook Reels (`title`, `description`), dan Instagram Reels (`caption`, `firstComment`).",
     'Kembalikan HANYA JSON valid berbentuk:',
-    '{"narration":"...","shots":[{"id":"S01","name":"...","durationSec":3,"mood":"day_outdoor","cameraType":"wide","visualBrief":"...","onScreenLabel":null}],"socialPack":{"youtube":{"title":"...","description":"...","tags":["..."],"categoryId":"28","privacyStatus":"public"},"facebook":{"title":"...","description":"..."},"instagram":{"caption":"...","firstComment":"..."}}}',
+    '{"thumbnailHeadline":"...","narration":"...","shots":[{"id":"S01","name":"...","spokenPhrase":"...","visualAction":"...","durationSec":2.6,"mood":"day_outdoor","cameraType":"low_angle","visualBrief":"...","onScreenLabel":"..."}],"socialPack":{"youtube":{"title":"...","description":"...","tags":["..."],"categoryId":"28","privacyStatus":"public"},"facebook":{"title":"...","description":"..."},"instagram":{"caption":"...","firstComment":"..."}}}',
   ].join("\n");
 
   const callBridgeModel = async (model) => {
@@ -279,18 +306,20 @@ export async function generateEpisodeBlueprint({
     Boolean(
       p &&
         typeof p.narration === "string" &&
-        p.narration.trim().length >= 950 &&
+        p.narration.trim().length >= 550 &&
+        p.narration.trim().length <= 1150 &&
         Array.isArray(p.shots) &&
         p.shots.length >= 12
     );
 
-  // Fast, token-efficient AGYBridge Hydrogen Tiered High -> fallback Gemini 3 Flash -> 2.5 Flash
+  // Delegate text blueprint to AGYBridge Hydrogen first (saves Antigravity Neon quota!) -> fallback Flash/Neon
   let parsed = null;
   let lastPreview = "";
   for (const model of [
-    env.AI_BLUEPRINT_MODEL || "gemini-4-hydrogen-tiered-high",
+    env.AI_DELEGATED_MODEL || env.AI_BLUEPRINT_MODEL || "gemini-4-hydrogen-high",
+    "gemini-4-hydrogen-medium",
+    "gemini-2.5-flash",
     "gemini-3-flash",
-    env.AI_STANDARD_MODEL || env.AGYBRIDGE_DEFAULT_MODEL || "gemini-2.5-flash",
   ]) {
     try {
       const attempt = await callBridgeModel(model);
@@ -311,7 +340,10 @@ export async function generateEpisodeBlueprint({
     throw new Error(`Invalid blueprint JSON generated for ${slug} (preview: ${lastPreview})`);
   }
 
-  fs.writeFileSync(scriptPath, `${String(parsed.narration).trim()}\n`, "utf8");
+  // Strip any accidental animator/camera cues before writing script.txt so VO stays 100% clean!
+  parsed.narration = sanitizeScriptForVoiceOver(String(parsed.narration).trim());
+
+  fs.writeFileSync(scriptPath, `${parsed.narration}\n`, "utf8");
   fs.writeFileSync(socialPath, JSON.stringify(parsed.socialPack || {}, null, 2), "utf8");
   fs.writeFileSync(blueprintPath, JSON.stringify(parsed, null, 2), "utf8");
 
@@ -332,21 +364,23 @@ export async function generateEpisodeAudio({
   envFile = undefined,
   execFileImpl = execFileAsync,
   ttsRouter = undefined,
+  ttsProvider = env.TTS_FINAL_PROVIDER || "gemini_tts",
+  fallbackProvider = "supertonic",
 }) {
   const ttsMetaPath = path.join(outDir, "voiceover.tts_meta.json");
   const existingShotsPath = path.join(outDir, "shots.json");
   const pubEpDir = path.join(rootDir, "public", "episodes", slug);
   const publicAudioAbs = path.join(pubEpDir, "audio_mix.m4a");
 
-  // Reuse already-generated valid >60s audio (saves 100% ElevenLabs chars on retries/re-renders!)
+  // Reuse already-generated valid >=35s V7 audio (saves TTS quota on retries/re-renders!)
   if (fs.existsSync(ttsMetaPath) && fs.existsSync(publicAudioAbs)) {
     try {
       const prevMeta = JSON.parse(fs.readFileSync(ttsMetaPath, "utf8"));
       const prevDur = Number(prevMeta?.audioInfo?.actualDurationSec || 0);
-      if (prevDur >= 60.0) {
+      if (prevDur >= 35.0) {
         const fps = 30;
-        const totalFrames = Math.ceil(prevDur * fps) + 15;
-        const syncedShots = allocateStrictShots(blueprint.shots, totalFrames, fps, 4.0);
+        const totalFrames = Math.ceil(prevDur * fps) + 9;
+        const syncedShots = allocateStrictShots(blueprint.shots, totalFrames, fps, 2.8);
         fs.writeFileSync(existingShotsPath, JSON.stringify(syncedShots, null, 2), "utf8");
         return {
           actualDurationSec: prevDur,
@@ -354,7 +388,7 @@ export async function generateEpisodeAudio({
           fps,
           shotsPath: existingShotsPath,
           publicAudioRelPath: `episodes/${slug}/audio_mix.m4a`,
-          ttsUsage: { reusedExisting: true, billedCharCount: 0 },
+          ttsUsage: { reusedExisting: true, billedCharCount: 0, provider: prevMeta?.provider || ttsProvider },
         };
       }
     } catch {
@@ -363,26 +397,62 @@ export async function generateEpisodeAudio({
   }
 
   const router = ttsRouter || createDefaultTTSRouter({ env, envFile });
-  const text = String(blueprint.narration || "").trim();
-  const ttsRes = await router.synthesize({
-    mode: "draft",
-    provider: "elevenlabs",
-    text,
-    outputDir: outDir,
-    fileStem: "voiceover",
-    outputFormat: "mp3",
-  });
+  const text = sanitizeScriptForVoiceOver(String(blueprint.narration || "").trim());
+  let ttsRes;
+  try {
+    ttsRes = await router.synthesize({
+      mode: "draft",
+      provider: ttsProvider,
+      text,
+      outputDir: outDir,
+      fileStem: "voiceover",
+      outputFormat: "mp3",
+    });
+  } catch (primaryErr) {
+    if (!fallbackProvider || fallbackProvider === ttsProvider) {
+      throw primaryErr;
+    }
+    console.warn(
+      `[Audio] Primary TTS "${ttsProvider}" failed (${primaryErr?.message || primaryErr}); falling back to "${fallbackProvider}".`
+    );
+    ttsRes = await router.synthesize({
+      mode: "draft",
+      provider: fallbackProvider,
+      text,
+      outputDir: outDir,
+      fileStem: "voiceover",
+      outputFormat: "mp3",
+    });
+  }
 
   const actualDurationSec = Number(ttsRes.audioInfo?.actualDurationSec || 0);
-  if (actualDurationSec < 60.0) {
+  if (actualDurationSec < 35.0) {
     throw new Error(
-      `Narration too short for ${slug}: actualDurationSec=${actualDurationSec.toFixed(2)}s (< 60.0s required).`
+      `Narration too short for ${slug}: actualDurationSec=${actualDurationSec.toFixed(2)}s (< 35.0s required for V7 high-retention Shorts).`
     );
   }
   const fps = 30;
-  const totalFrames = Math.ceil(actualDurationSec * fps) + 15; // 0.5s clean tail
+  const totalFrames = Math.ceil(actualDurationSec * fps) + 9; // 0.3s crisp loop tail!
 
-  const syncedShots = allocateStrictShots(blueprint.shots, totalFrames, fps, 4.0);
+  // Extract real spoken sentence pause frames via 0-token sync_beats.py for 1:1 narration sync
+  const syncBeatsScript = path.join(rootDir, ".agy", "skills", "kokisoyo-pro-v7", "scripts", "sync_beats.py");
+  if (fs.existsSync(syncBeatsScript) && ttsRes.audioPath && fs.existsSync(ttsRes.audioPath)) {
+    try {
+      const beatOut = await execFileImpl(
+        "python3",
+        [syncBeatsScript, "--audio", ttsRes.audioPath, "--fps", String(fps)],
+        { cwd: rootDir, timeout: 30_000 }
+      );
+      if (beatOut?.stdout) {
+        fs.writeFileSync(path.join(outDir, "beats.json"), beatOut.stdout, "utf8");
+      }
+    } catch {
+      // Non-fatal: shots.json still allocated strictly below
+    }
+  }
+
+  // Snappy 2.8s max shot rhythm (<= 84 frames @ 30fps) inspired by high-retention viral explainer pacing
+  const syncedShots = allocateStrictShots(blueprint.shots, totalFrames, fps, 2.8);
 
   const shotsPath = path.join(outDir, "shots.json");
   fs.writeFileSync(shotsPath, JSON.stringify(syncedShots, null, 2), "utf8");
@@ -457,34 +527,44 @@ export function buildHeadlessAgyPrompt({
   totalFrames,
   publicAudioRelPath,
   compositionId,
+  evaluationNotes = [],
 }) {
   const outDir = path.join("out", slug);
   const srcDir = path.join("src", slug);
+  const evalBlock =
+    Array.isArray(evaluationNotes) && evaluationNotes.length > 0
+      ? [
+          "",
+          "CATATAN EVALUASI & PEMBENAHAN WAJIB DARI USER (TERAPKAN DI EPISODE INI):",
+          ...evaluationNotes.slice(-8).map((n, idx) => `- [${idx + 1}] ${typeof n === "string" ? n : n.text}`),
+        ]
+      : [];
   return [
-    `Kerjakan CEPAT, HEMAT TOKEN, dan KUALITAS 3D REALISTIS di ${rootDir} tanpa bertanya ke user:`,
+    `Kerjakan CEPAT, SUPER HEMAT TOKEN (Pro V7), dan KUALITAS 3D BERLAPIS di ${rootDir} tanpa bertanya ke user:`,
     `Episode: "${slug}" | Topik: "${topic}" | Komposisi: "${compositionId}" | Total Frames: ${totalFrames} @ 30fps.`,
+    ...evalBlock,
     "",
     "FILE YANG SUDAH SIAP (JANGAN buat ulang, langsung pakai!):",
-    `- Naskah & shots: \`${outDir}/script.txt\`, \`${outDir}/shots.json\`, \`${outDir}/blueprint.json\``,
+    `- Naskah, beats & shots: \`${outDir}/script.txt\`, \`${outDir}/shots.json\`, \`${outDir}/blueprint.json\`, \`${outDir}/beats.json\` (jika ada)`,
     `- Social SEO pack: \`${outDir}/social_pack.json\``,
     `- Audio final: \`public/${publicAudioRelPath}\` (props \`audioFile: "${publicAudioRelPath}"\`)`,
     "",
-    "ATURAN KUALITAS 3D REALISTIS (WAJIB — BUKAN KARTUN ANAK-ANAK!):",
+    "ATURAN WAJIB KOK ISO YO? PRO V7 (HEMAT TOKEN + ANTI-BUG + 1:1 SINKRON NARASI):",
     "1. JANGAN sentuh `src/bridge/`, `public/bridge/`, `src/ship/`, `src/ep2_badak/`, `src/ep003_jembatan_laut/`, atau `out/ep003_jembatan_laut/`.",
-    "2. WAJIB pakai **`StageDoc3D`** (`src/shared/doc3d/StageDoc3D.tsx`) + **`cinematicRealism.ts`** (`src/shared/doc3d/cinematicRealism.ts`: `createPbrMaterial`, `applyCinematicRig`, `frameHeroSafe9x16`, `createSculptedTerrain`) untuk shading PBR realistis (ACESFilmic, bayangan lembut, tekstur prosedural, rim light, fog atmosfer).",
-    "3. DILARANG stick-figure 2D, DILARANG garis outline kartun tebal, DILARANG properti kotak polos seperti mainan, dan DILARANG gunung/bukit kerucut tajam (`ConeGeometry`) — gunakan `createSculptedTerrain()` dan geometri 3D detail (lathe/extrude/bevel/layered mechanical/organic assemblies) yang tampak seperti dokumenter teknik/sains modern.",
-    "4. ANTI FRAME KEPOTONG & ANTI FRAME PUTIH AWAL: gunakan `frameHeroSafe9x16(camera, target, bounds, { marginPercent: 0.20, fovDeg: 38, ... })` pada setiap shot. FRAME 0–5 WAJIB LANGSUNG MENAMPILKAN VISUAL HERO 3D PENUH (DILARANG frame putih, frame hitam, flash putih, atau fade-in dari kosong di Frame 0, karena Frame 0 dipakai sebagai cover preview Reels!).",
-    "5. DILARANG OUTRO LOGO KOIN / KARTU CHANNEL: Jangan pernah membuat scene penutup berupa logo koin, badge bulat 'KOK ISO YO?', atau kartu outro statis! Shot terakhir WAJIB menampilkan visual 3D klimaks/payoff nyata dari topik (contoh: sistem bekerja sempurna di dunia nyata).",
-    "6. SINKRON AUDIO KETAT & ANTI SUBTITLE PERMANEN: `durationInFrames` WAJIB PERSIS `${totalFrames}` (JANGAN lebih panjang dari audio agar tidak ada bagian bisu di akhir!), NOL emoji, dan teks overlay hanya label singkat opsional 2-4 kata.",
+    "2. HEMAT TOKEN WAJIB: Baca HANYA `.agy/skills/kokisoyo-pro-v7/references/api-cheatsheet.md` (55 baris!) + `shots.json` + `beats.json` — JANGAN membuka seluruh file `realWorldAssets.ts` (1.500+ baris) atau `cinematicRealism.ts`!",
+    "3. WAJIB pakai **`StageDoc3D`** DENGAN PROPS **`cinematicPost={false}`**, **`dofStrength={0}`**, **`gradePreset=\"day\"`**, **`hookTitle`** (2 baris tegas putih-kuning dari `thumbnailHeadline`), dan **`<ShortsSafeLabel />`** untuk label 2-4 kata aman UI Shorts.",
+    "4. DUNIA BERLAPIS & SINGLE LIGHT RIG: Panggil `createLayeredEngineeringBackdrop()` (1 baris membangun langit, bukit, gedung, jalan, mobil & truk kargo, scaffolding, pekerja aktif) + `createDetailedTruck()` / `createArticulatedTowerCrane()` jika narasi menyebut truk/crane. Buat **HANYA 1** `applyCinematicRig(scene, 'day_outdoor', { shadowExtent: 34 })` lalu re-tint warnanya untuk `golden_hour`.",
+    "5. SINKRON 1:1 NARASI KE ANIMASI 3D: Sesuaikan `start..end` di `world.ts` & `shots.json` mengikuti jeda kalimat di `beats.json`. Setiap benda & aksi yang disebut narator WAJIB benar-benar dianimasikan di layar tepat saat kalimat itu diucapkan! Shot terakhir menyambung mulus kembali ke pose kamera Frame 0 (loop).",
+    "6. ZERO-BUG STRICT: Gunakan `interpolateCameraPose()` (`smootherstep`). Saat memanggil `applyCameraSightlineGuard()`, JANGAN masukkan objek hero target ke `occluders` (hanya halangan eksternal!). Pekerja/barrier WAJIB di trotoar (`|z| >= 9.6`) atau median (`z = 0`), JANGAN di jalur mobil (`z = ±4.2`). Semua objek wajib `snapToGround()`, NOL `ConeGeometry`, NOL T-pose, Frame 0 cerah & hero penuh.",
     "",
-    "LANGKAH HEMAT TOKEN (MAKSIMAL 12-18 TOOL CALLS):",
-    `1. Baca HANYA \`${outDir}/shots.json\`, \`src/shared/doc3d/StageDoc3D.tsx\`, dan \`src/shared/doc3d/cinematicRealism.ts\`.`,
-    `2. Tulis komposisi terisolasi yang bersih di \`${srcDir}/\` (\`index.ts\`, \`Root.tsx\`, \`${compositionId}.tsx\`, \`world.ts\`) dengan \`durationInFrames={${totalFrames}}\`, 1080x1920 @ 30fps, dan audio \`<Audio src={staticFile("${publicAudioRelPath}")} />\`.`,
-    "3. Jalankan `npx tsc --noEmit` (wajib 0 error).",
-    `4. Render 1 set proof stills (termasuk frame 0 dan 8-12 frame merata) ke \`${outDir}/proof_stills/\` pakai \`node scripts/kokisoyo-qa/bridge-stills.mjs --entry ${srcDir}/index.ts --comp ${compositionId} ... --gl swangle\` lalu gabung ke \`${outDir}/grid_check_1.jpg\`, baca gambar itu sekali untuk pastikan Frame 0 TIDAK putih/kosong dan 0 objek kepotong/hitam (perbaiki segera jika ada defect).`,
-    `5. Buat thumbnail tajam & kontras di \`${outDir}/thumbnail_16x9.jpg\` (1280x720), \`${outDir}/thumbnail_9x16.jpg\` (1080x1920 cover Reels), + 3 varian A/B di \`${outDir}/thumbnails_ab/\` (\`thumb_A_utama.jpg\`, \`thumb_B_kontras.jpg\`, \`thumb_C_detail.jpg\`).`,
+    "LANGKAH SUPER HEMAT TOKEN (TARGET 6-10 TOOL CALLS):",
+    `1. Baca HANYA \`.agy/skills/kokisoyo-pro-v7/references/api-cheatsheet.md\`, \`${outDir}/shots.json\`, \`${outDir}/blueprint.json\`, dan \`${outDir}/beats.json\` (jika ada).`,
+    `2. Tulis komposisi terisolasi di \`${srcDir}/\` (\`index.ts\`, \`Root.tsx\`, \`${compositionId}.tsx\`, \`world.ts\`) dengan \`durationInFrames={${totalFrames}}\`, 1080x1920 @ 30fps, dan audio \`<Audio src={staticFile("${publicAudioRelPath}")} />\`.`,
+    `3. Jalankan 0-token gate: \`npx tsc --noEmit && python3 .agy/skills/kokisoyo-pro-v7/scripts/staging_gate.py --job-dir ${outDir} --src ${srcDir}\` (WAJIB PASS 0 fails!).`,
+    `4. Render 1 set proof stills (--scale 0.4, 12-16 frame termasuk frame 0) ke \`${outDir}/proof_stills/\` pakai \`node scripts/kokisoyo-qa/bridge-stills.mjs --entry ${srcDir}/index.ts --comp ${compositionId} ... --scale 0.4 --gl swangle\` lalu gabung ke \`${outDir}/grid_check_1.jpg\` (JPEG quality 78). Baca HANYA 1 gambar \`grid_check_1.jpg\` itu untuk audit visual (JANGAN buka 5-6 foto individual tambahan kecuali ada 1 frame spesifik yang perlu diperbaiki!).`,
+    `5. Jalankan \`python3 scripts/generate_uniform_thumbnails.py --job-dir ${outDir}\`.`,
     `6. Tulis \`${outDir}/render_meta.json\` berisi \`{"entry":"${srcDir}/index.ts","compositionId":"${compositionId}","totalFrames":${totalFrames},"audioFile":"${publicAudioRelPath}"}\`.`,
-    "7. STOP DI SINI — JANGAN jalankan `npx remotion render` full 1080p dan JANGAN upload YouTube (Node.js worker akan merender 1080p & QA secara otomatis setelah kamu selesai agar hemat token!).",
+    "7. STOP DI SINI — JANGAN jalankan `npx remotion render` full 1080p dan JANGAN upload YouTube (Node.js worker akan merender 1080p & QA otomatis dengan 0 token!).",
   ].join("\n");
 }
 
@@ -495,6 +575,17 @@ export async function renderAndQaEpisode({
   renderMeta,
   execFileImpl = execFileAsync,
 }) {
+  // Pre-render safety gate: ensure TypeScript compiles cleanly & proof grid was verified before 1-2h 1080p render!
+  await execFileImpl("npx", ["tsc", "--noEmit"], {
+    cwd: rootDir,
+    timeout: 120_000,
+    maxBuffer: 5 * 1024 * 1024,
+  });
+  const gridCheckPath = path.join(outDir, "grid_check_1.jpg");
+  if (!fs.existsSync(gridCheckPath) || fs.statSync(gridCheckPath).size < 15_000) {
+    throw new Error(`Pre-render QA gate failed for ${slug}: missing or invalid ${gridCheckPath}`);
+  }
+
   const outMp4 = path.join(outDir, `${slug}_1080p.mp4`);
   const qaDir = path.join(outDir, "qa");
   const shotsPath = path.join(outDir, "shots.json");
@@ -553,6 +644,11 @@ export async function renderAndQaEpisode({
     if (silenceMatches.some((m) => Number(m[1]) > 4.0)) {
       throw new Error(`QA gate failed for ${slug}: long silence span (>4s) detected in ${reportPath}`);
     }
+    const shotLumaMatches = [...report.matchAll(/shot\s+(\S+)\s+f\d+-\d+:\s*([0-9.]+)\s*\//g)];
+    const darkShots = shotLumaMatches.filter((m) => Number(m[2]) < 0.11).map((m) => `${m[1]}(${m[2]})`);
+    if (darkShots.length > 0) {
+      throw new Error(`QA gate failed for ${slug}: overly dark shots ${darkShots.join(", ")} in ${reportPath}`);
+    }
   }
 
   return { outMp4, qaDir, reportPath };
@@ -568,7 +664,9 @@ export async function produceNextEpisode({
   router = undefined,
   ttsRouter = undefined,
 } = {}) {
+  const projectDotEnv = loadEnvFile(path.join(rootDir, ".env"));
   const mergedEnv = {
+    ...projectDotEnv,
     ...(envFile ? loadEnvFile(envFile) : {}),
     ...env,
   };
@@ -593,17 +691,22 @@ export async function produceNextEpisode({
       return { ok: true, skipped: true, reason: "active_render_in_progress" };
     }
 
-    if (!dryRun) {
+    let selectedTtsProvider = String(
+      mergedEnv.TTS_FINAL_PROVIDER || cfg.ttsProvider || "gemini_tts"
+    )
+      .trim()
+      .toLowerCase();
+    const fallbackTtsProvider = String(cfg.ttsFallbackProvider || "supertonic").trim() || "supertonic";
+
+    if (!dryRun && selectedTtsProvider === "elevenlabs") {
       const elAdapter = createElevenLabsAdapter({ env: mergedEnv, envFile });
       const quota = await elAdapter.checkQuotas();
       const minChars = Number(cfg.minElevenLabsChars ?? 1400);
       if (quota.totalRemainingChars < minChars) {
-        return {
-          ok: false,
-          skipped: true,
-          reason: `elevenlabs_quota_low (${quota.totalRemainingChars} < ${minChars})`,
-          quota,
-        };
+        console.warn(
+          `[Worker] ElevenLabs quota low (${quota.totalRemainingChars} < ${minChars}); automatically switching TTS to "${fallbackTtsProvider}".`
+        );
+        selectedTtsProvider = fallbackTtsProvider;
       }
     }
 
@@ -678,6 +781,8 @@ export async function produceNextEpisode({
 
     // Token-saving Split Mode ("agy_custom") with Anti-Repetition Pattern Diversity:
     const pattern = selectEpisodePattern(state, topicItem.topic);
+    const editorialNotes = loadEditorialNotes(getEditorialNotesPath(statePath));
+    const evaluationNotes = editorialNotes.evaluationNotes || [];
 
     // Pre-Stage A: rich >60s script + <=4s/shot plan + varied YT/FB/IG social_pack
     const blueprintRes = await generateEpisodeBlueprint({
@@ -685,12 +790,13 @@ export async function produceNextEpisode({
       slug: topicItem.slug,
       outDir,
       pattern,
+      evaluationNotes,
       env: mergedEnv,
       envFile,
       router,
     });
 
-    // Pre-Stage B (0 AI tokens): ElevenLabs multi-key TTS + >=60s & <=4s/shot check + varied music bed
+    // Pre-Stage B (0 AI tokens): ElevenLabs multi-key (auto-fallback to Supertonic ONNX) + >=60s & <=4s/shot check + varied music bed
     const audioRes = await generateEpisodeAudio({
       rootDir,
       slug: topicItem.slug,
@@ -701,6 +807,8 @@ export async function produceNextEpisode({
       envFile,
       execFileImpl,
       ttsRouter,
+      ttsProvider: selectedTtsProvider,
+      fallbackProvider: fallbackTtsProvider,
     });
 
     // Stage C (PREMIUM `agy` headless — ONLY realistic 3D scene build + stills QA + thumbnails)
@@ -713,6 +821,7 @@ export async function produceNextEpisode({
       totalFrames: audioRes.totalFrames,
       publicAudioRelPath: audioRes.publicAudioRelPath,
       compositionId,
+      evaluationNotes,
     });
 
     const agyArgs = [
@@ -731,6 +840,61 @@ export async function produceNextEpisode({
       timeout: Math.min(Number(cfg.agyTimeoutMs ?? 3_600_000), 3_600_000), // 60m cap for scene coding only
       maxBuffer: 10 * 1024 * 1024,
     });
+
+    // Stage C2 (FAIL-CLOSED MULTIMODAL VISION QA GATE + AUTO-REPAIR UP TO 2 ROUNDS BEFORE 1080P RENDER!)
+    const gridCheckPath = path.join(outDir, "grid_check_1.jpg");
+    const maxVisionRepairs = Number(cfg.maxVisionQaRepairs ?? 2);
+    let visionQa = await runVisionQaGate({
+      gridCheckPath,
+      slug: topicItem.slug,
+      topic: topicItem.topic,
+      minScore: Number(cfg.visionQaMinScore ?? 7.5),
+      env: mergedEnv,
+      envFile,
+    });
+    for (let repairRound = 1; !visionQa.passed && repairRound <= maxVisionRepairs; repairRound += 1) {
+      console.warn(
+        `[VisionQA] Episode ${topicItem.slug} rejected (score=${visionQa.score}, critical=${visionQa.criticalCount}); launching repair round ${repairRound}/${maxVisionRepairs}...`
+      );
+      const repairPrompt = buildVisionRepairPrompt({
+        rootDir,
+        slug: topicItem.slug,
+        compositionId,
+        qaReport: visionQa,
+        round: repairRound,
+      });
+      await execFileImpl(
+        agyBin,
+        [
+          "--dangerously-skip-permissions",
+          "--model",
+          String(cfg.agyModel || "gemini-4-neon-high"),
+          "--output-format",
+          "json",
+          "--print",
+          repairPrompt,
+        ],
+        {
+          cwd: rootDir,
+          env: mergedEnv,
+          timeout: 30 * 60 * 1000,
+          maxBuffer: 10 * 1024 * 1024,
+        }
+      );
+      visionQa = await runVisionQaGate({
+        gridCheckPath,
+        slug: topicItem.slug,
+        topic: topicItem.topic,
+        minScore: Number(cfg.visionQaMinScore ?? 7.5),
+        env: mergedEnv,
+        envFile,
+      });
+    }
+    if (!visionQa.passed) {
+      throw new Error(
+        `Vision QA Gate FAILED for ${topicItem.slug} after ${maxVisionRepairs} repair rounds (score=${visionQa.score}, critical=${visionQa.criticalCount}): ${visionQa.summary}`
+      );
+    }
 
     // Stage D (0 AI tokens): Direct Node.js 1080p render + automated QA gate
     const renderMetaPath = path.join(outDir, "render_meta.json");
@@ -756,8 +920,23 @@ export async function produceNextEpisode({
           })
         ).outMp4;
 
+    // Always enforce uniform branded profile thumbnails before registering stock!
+    const thumbScript = path.join(rootDir, "scripts", "generate_uniform_thumbnails.py");
+    if (fs.existsSync(thumbScript)) {
+      try {
+        await execFileImpl("python3", ["-B", thumbScript, "--job-dir", outDir], {
+          cwd: rootDir,
+          timeout: 60_000,
+        });
+      } catch (thumbErr) {
+        console.warn(`[Worker] Uniform thumbnail generator warning for ${topicItem.slug}: ${thumbErr?.message || thumbErr}`);
+      }
+    }
+
+    // Reload fresh queue_state from disk so concurrent dashboard/user edits during 1-2h render are NEVER overwritten!
+    const freshState = loadQueueState(statePath);
     const thumb = findPrimaryThumbnail(outDir);
-    const reg = registerStockItem(state, {
+    const reg = registerStockItem(freshState, {
       slug: topicItem.slug,
       topic: topicItem.topic,
       jobDir: outDir,
@@ -765,12 +944,17 @@ export async function produceNextEpisode({
       thumbnailPath: thumb.primary,
     });
 
-    recordEpisodePattern(state, { slug: topicItem.slug, pattern });
+    recordEpisodePattern(freshState, { slug: topicItem.slug, pattern });
+    const freshTopic = (freshState.topics || []).find((t) => t.id === topicItem.id || t.slug === topicItem.slug);
+    if (freshTopic) {
+      freshTopic.status = "done";
+      freshTopic.error = null;
+    }
     topicItem.status = "done";
     topicItem.error = null;
-    saveQueueState(statePath, state);
+    saveQueueState(statePath, freshState);
 
-    return { ok: true, skipped: false, topicItem, registered: reg };
+    return { ok: true, skipped: false, topicItem: freshTopic || topicItem, registered: reg };
   } catch (err) {
     const state = loadQueueState(statePath);
     const producing = (state.topics || []).find((t) => t.status === "producing");

@@ -11,17 +11,26 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { createAIGateway, createAIRouter, loadEnvFile } from "../services/ai-gateway/index.mjs";
+import {
+  createAIGateway,
+  createAIRouter,
+  createDelegatedTaskRouter,
+  loadEnvFile,
+} from "../services/ai-gateway/index.mjs";
 import { createElevenLabsAdapter } from "../services/tts-gateway/providers/elevenLabsAdapter.mjs";
 import { getPlatformReadiness } from "../services/pipeline/publishers/index.mjs";
 import { computeNextPrimeTimeISO } from "../services/pipeline/publishers/youtube.mjs";
 import {
   canPublishToday,
   enqueueTopic,
+  getEditorialNotesPath,
+  loadEditorialNotes,
   loadQueueState,
   publishNextFromStock,
   resolveConfiguredPlatforms,
+  saveEditorialNotes,
   saveQueueState,
+  setStockItemStatus,
   shouldProduceMore,
 } from "../services/automation/stockQueue.mjs";
 import { isRenderProcessActive, scoutTopics } from "../services/automation/productionWorker.mjs";
@@ -36,6 +45,7 @@ const PROJECTS_DIR = path.join(ROOT, "public", "projects");
 const LOGS_DIR = path.join(ROOT, "logs");
 const DATA_DIR = path.join(ROOT, "dashboard", "data");
 const QUOTA_FILE = path.join(DATA_DIR, "ai_quota.json");
+const CHAT_AGY_JOBS_FILE = path.join(DATA_DIR, "chat_agy_jobs.json");
 const AUTOMATION_STATE_FILE = path.join(OUT_DIR, "automation", "queue_state.json");
 const AUTOMATION_ENV_FILE = path.join(os.homedir(), ".config", "kokisoyo", "agybridge_render.env");
 
@@ -968,8 +978,11 @@ async function handleAutomationStatus() {
     },
     elevenLabs,
     schedule: {
-      dailyPublishLimit: state.config?.dailyPublishLimit ?? 1,
-      publishWindowStartWib: `${String(state.config?.publishWindowStartHourLocal ?? 15).padStart(2, "0")}:00 WIB`,
+      dailyPublishLimit: state.config?.dailyPublishLimit ?? 3,
+      publishWindowStartWib: `${String(state.config?.publishWindowStartHourLocal ?? 8).padStart(2, "0")}:00 WIB`,
+      publishSlotsWib: (Array.isArray(state.config?.publishSlotsLocal) ? state.config.publishSlotsLocal : [11, 16, 20]).map(
+        (h) => `${String(h).padStart(2, "0")}:00 WIB`
+      ),
       primeTimeWib: `${String(state.config?.primeHourLocal ?? 19).padStart(2, "0")}:${String(
         state.config?.primeMinuteLocal ?? 0
       ).padStart(2, "0")} WIB`,
@@ -1046,14 +1059,45 @@ async function handleAutomationAction(body) {
     if (body.publishWindowStartHourLocal !== undefined) {
       state.config.publishWindowStartHourLocal = Math.min(
         23,
-        Math.max(0, Number(body.publishWindowStartHourLocal) || 15)
+        Math.max(0, Number(body.publishWindowStartHourLocal) || 8)
       );
+    }
+    if (Array.isArray(body.publishSlotsLocal) && body.publishSlotsLocal.length > 0) {
+      state.config.publishSlotsLocal = body.publishSlotsLocal
+        .map((h) => Math.min(23, Math.max(0, Math.trunc(Number(h)))))
+        .filter(Number.isFinite);
     }
     if (body.maxStock !== undefined) {
       state.config.maxStock = Math.min(30, Math.max(2, Number(body.maxStock) || 10));
     }
     saveQueueState(AUTOMATION_STATE_FILE, state);
     return { ok: true, action, config: state.config };
+  }
+
+  if (action === "regenerate_thumbnails") {
+    const slug = sanitizeSlug(body.slug || "");
+    const headline = typeof body.text === "string" && body.text.trim() ? body.text.trim() : null;
+    const targets = slug
+      ? [slug]
+      : (state.stock || []).filter((s) => s.status === "ready").map((s) => s.slug);
+    const thumbScript = path.join(ROOT, "scripts", "generate_uniform_thumbnails.py");
+    const updated = [];
+    for (const s of targets) {
+      const jobDir = path.join(OUT_DIR, s);
+      if (!fs.existsSync(jobDir)) continue;
+      const args = ["-B", thumbScript, "--job-dir", jobDir];
+      if (headline && targets.length === 1) args.push("--text", headline);
+      await execFileAsync("python3", args, { cwd: ROOT, timeout: 60_000 });
+      updated.push(s);
+    }
+    return { ok: true, action, updated };
+  }
+
+  if (action === "run_agy_engineer") {
+    const instruction = String(body.instruction || body.task || "").trim();
+    if (!instruction) throw new Error("Instruksi tugas coding diperlukan untuk run_agy_engineer.");
+    const job = dispatchAgyEngineerJob({ instruction, env });
+    return { ok: true, action, job };
   }
 
   if (action === "publish_next") {
@@ -1066,7 +1110,204 @@ async function handleAutomationAction(body) {
     return { ok: res.ok, action, result: res };
   }
 
+  if (action === "skip_stock") {
+    const slug = sanitizeSlug(body.slug || "");
+    if (!slug) throw new Error("Slug episode diperlukan untuk skip_stock.");
+    const reason = String(body.reason || "Dibatalkan oleh user via dashboard").trim();
+    const notesPath = getEditorialNotesPath(AUTOMATION_STATE_FILE);
+    const notes = loadEditorialNotes(notesPath);
+    if (!notes.blockedPublishSlugs.includes(slug)) {
+      notes.blockedPublishSlugs.push(slug);
+    }
+    saveEditorialNotes(notesPath, notes);
+    const res = setStockItemStatus(state, { slug, status: "skipped", reason });
+    saveQueueState(AUTOMATION_STATE_FILE, state);
+    return { ok: true, action, slug, stockUpdated: res.ok, blockedPublishSlugs: notes.blockedPublishSlugs };
+  }
+
+  if (action === "restore_stock") {
+    const slug = sanitizeSlug(body.slug || "");
+    if (!slug) throw new Error("Slug episode diperlukan untuk restore_stock.");
+    const notesPath = getEditorialNotesPath(AUTOMATION_STATE_FILE);
+    const notes = loadEditorialNotes(notesPath);
+    notes.blockedPublishSlugs = notes.blockedPublishSlugs.filter((s) => s !== slug);
+    saveEditorialNotes(notesPath, notes);
+    const res = setStockItemStatus(state, { slug, status: "ready", reason: null });
+    saveQueueState(AUTOMATION_STATE_FILE, state);
+    return { ok: true, action, slug, stockUpdated: res.ok, blockedPublishSlugs: notes.blockedPublishSlugs };
+  }
+
+  if (action === "add_eval_note") {
+    const text = String(body.note || body.text || "").trim();
+    if (!text) throw new Error("Catatan evaluasi tidak boleh kosong.");
+    const notesPath = getEditorialNotesPath(AUTOMATION_STATE_FILE);
+    const notes = loadEditorialNotes(notesPath);
+    const entry = {
+      id: `eval_${Date.now()}`,
+      text,
+      createdAt: new Date().toISOString(),
+      source: String(body.source || "dashboard"),
+    };
+    notes.evaluationNotes.push(entry);
+    saveEditorialNotes(notesPath, notes);
+    return { ok: true, action, note: entry, totalNotes: notes.evaluationNotes.length };
+  }
+
+  if (action === "remove_eval_note") {
+    const id = String(body.id || "").trim();
+    const notesPath = getEditorialNotesPath(AUTOMATION_STATE_FILE);
+    const notes = loadEditorialNotes(notesPath);
+    const before = notes.evaluationNotes.length;
+    notes.evaluationNotes = notes.evaluationNotes.filter((n) => n.id !== id);
+    saveEditorialNotes(notesPath, notes);
+    return { ok: true, action, removed: before - notes.evaluationNotes.length };
+  }
+
+  if (action === "retry_topic" || action === "prioritize_topic") {
+    const rawTarget = String(body.slug || body.topic || "").trim();
+    if (!rawTarget) throw new Error("Slug atau nama topik diperlukan untuk retry_topic.");
+    const norm = sanitizeSlug(rawTarget);
+    const item = (state.topics || []).find(
+      (t) =>
+        sanitizeSlug(t.slug) === norm ||
+        String(t.slug || "").toLowerCase() === rawTarget.toLowerCase() ||
+        String(t.topic || "").toLowerCase().includes(rawTarget.toLowerCase())
+    );
+    if (!item) {
+      throw new Error(`Topik tidak ditemukan di antrean: ${rawTarget}`);
+    }
+    const prevStatus = item.status;
+    if (action === "retry_topic" || item.status === "failed" || item.status === "archived_eval") {
+      item.status = "queued";
+      item.error = null;
+    }
+    if (body.priority !== undefined) {
+      item.priority = Number(body.priority) || 1;
+    } else {
+      item.priority = 1;
+    }
+    saveQueueState(AUTOMATION_STATE_FILE, state);
+    return {
+      ok: true,
+      action,
+      slug: item.slug,
+      prevStatus,
+      status: item.status,
+      priority: item.priority,
+    };
+  }
+
   throw new Error(`Action automation tidak dikenal: ${action}`);
+}
+
+function loadChatAgyJobs() {
+  try {
+    if (!fs.existsSync(CHAT_AGY_JOBS_FILE)) return [];
+    const parsed = JSON.parse(fs.readFileSync(CHAT_AGY_JOBS_FILE, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveChatAgyJobs(jobs) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(CHAT_AGY_JOBS_FILE, JSON.stringify(jobs.slice(-20), null, 2), "utf8");
+  } catch {
+    // Ignore write errors
+  }
+}
+
+function dispatchAgyEngineerJob({ instruction, env }) {
+  const id = `agy_job_${Date.now()}`;
+  const logFile = path.join(LOGS_DIR, `${id}.log`);
+  const agyBin = env.AGY_CLI_BIN || "agy";
+  const model = env.AI_PREMIUM_MODEL || "gemini-4-neon-high";
+  const fullPrompt = [
+    `Instruksi langsung dari pemilik studio via Dashboard Chat di ${ROOT} (kerjakan langsung tanpa bertanya balik):`,
+    instruction,
+    "",
+    "ATURAN WAJIB:",
+    "- JANGAN sentuh folder frozen: src/bridge/, public/bridge/, src/ship/, src/ep2_badak/, src/ep003_jembatan_laut/, out/ep003_jembatan_laut/.",
+    "- Setelah mengubah kode/aturan/skrip, jalankan verifikasi (npx tsc --noEmit atau node --test yang relevan) dan pastikan 0 error.",
+    "- Ringkas perubahan yang berhasil diterapkan dalam 3-5 poin singkat Bahasa Indonesia.",
+  ].join("\n");
+
+  const jobs = loadChatAgyJobs();
+  const entry = {
+    id,
+    status: "running",
+    instruction: instruction.slice(0, 400),
+    model,
+    logFile: `logs/${id}.log`,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    exitCode: null,
+    summary: null,
+  };
+  jobs.push(entry);
+  saveChatAgyJobs(jobs);
+
+  const outFd = fs.openSync(logFile, "a");
+  const child = spawn(
+    agyBin,
+    ["--dangerously-skip-permissions", "--model", model, "--output-format", "json", "--print", fullPrompt],
+    {
+      cwd: ROOT,
+      env: { ...process.env, ...env },
+      stdio: ["ignore", outFd, outFd],
+      detached: true,
+    }
+  );
+  child.unref();
+
+  child.on("close", (code) => {
+    try {
+      fs.closeSync(outFd);
+    } catch {}
+    const current = loadChatAgyJobs();
+    const target = current.find((j) => j.id === id);
+    if (target) {
+      target.status = code === 0 ? "done" : "failed";
+      target.exitCode = code;
+      target.finishedAt = new Date().toISOString();
+      try {
+        const raw = fs.readFileSync(logFile, "utf8");
+        target.summary = raw.slice(-1200).trim();
+      } catch {}
+      saveChatAgyJobs(current);
+    }
+  });
+
+  return entry;
+}
+
+function appendDashboardChatLog(entry) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(path.join(DATA_DIR, "chat_history.jsonl"), JSON.stringify(entry) + "\n", "utf8");
+  } catch {
+    // Ignore log write failure
+  }
+}
+
+function extractDashboardActions(replyText) {
+  const actions = [];
+  const cleanReply = String(replyText || "").replace(/```action\s*([\s\S]*?)```/gi, (_, jsonBody) => {
+    try {
+      const parsed = JSON.parse(jsonBody.trim());
+      if (Array.isArray(parsed?.actions)) {
+        actions.push(...parsed.actions);
+      } else if (parsed && typeof parsed.action === "string") {
+        actions.push(parsed);
+      }
+    } catch {
+      // Ignore invalid action block
+    }
+    return "";
+  });
+  return { cleanReply: cleanReply.trim(), actions };
 }
 
 async function handleDashboardChat(body) {
@@ -1076,6 +1317,7 @@ async function handleDashboardChat(body) {
 
   const env = getAutomationEnv();
   const snap = await handleAutomationStatus();
+  const editorialNotes = loadEditorialNotes(getEditorialNotesPath(AUTOMATION_STATE_FILE));
   const contextSummary = {
     waktuUtc: snap.now,
     renderSedangJalan: snap.renderActive,
@@ -1089,6 +1331,9 @@ async function handleDashboardChat(body) {
     elevenLabsPerAkun: snap.elevenLabs.keys,
     stok: snap.stockSummary,
     daftarStokSiap: snap.stock.filter((s) => s.status === "ready").map((s) => ({ slug: s.slug, title: s.title })),
+    daftarStokDibatalkan: snap.stock.filter((s) => s.status === "skipped").map((s) => ({ slug: s.slug, title: s.title, reason: s.skipReason || null })),
+    blockedPublishSlugs: editorialNotes.blockedPublishSlugs,
+    catatanEvaluasiAktif: editorialNotes.evaluationNotes.slice(-8),
     riwayatTayang: snap.publishedHistory.slice(-6),
     antreanTopik: snap.topics.slice(0, 8).map((t) => ({ slug: t.slug, topic: t.topic, status: t.status })),
     jadwal: snap.schedule,
@@ -1096,12 +1341,36 @@ async function handleDashboardChat(body) {
     autoPublish: snap.config?.autoPublishEnabled,
     lastTickAt: snap.lastTickAt,
     lastError: snap.lastError,
+    recentAgyEngineerJobs: loadChatAgyJobs().slice(-5).map((j) => ({
+      id: j.id,
+      status: j.status,
+      instruction: j.instruction,
+      startedAt: j.startedAt,
+      finishedAt: j.finishedAt,
+      exitCode: j.exitCode,
+      summaryTail: j.summary ? j.summary.slice(-360) : null,
+    })),
   };
 
   const systemPrompt = [
-    'Kamu adalah asisten AI operasional untuk studio otomatis "Kok Iso Yo?" di VPS Ubuntu.',
+    'Kamu adalah asisten AI operasional + dispatcher Antigravity Coding Agent untuk studio otomatis "Kok Iso Yo?" di VPS Ubuntu.',
     "Jawab dalam Bahasa Indonesia yang ringkas, jujur, dan berbasis DATA LIVE di bawah ini (jangan mengarang angka atau status).",
-    "Jika user bertanya soal jumlah konten jadi, jadwal post, kanal aktif (YouTube/Facebook/Instagram), sisa kuota ElevenLabs, status render, atau error terbaru, gunakan langsung data snapshot berikut:",
+    "ATURAN SINKRONISASI AKSI NYATA (WAJIB — JANGAN HANYA BILANG OKE/MAAF!):",
+    "- Kamu BISA mengeksekusi aksi nyata ke VPS dengan menyertakan blok ```action JSON``` di akhir jawabanmu.",
+    "- Daftar aksi yang didukung:",
+    '  1. Batalkan / jangan post episode stok: {"action":"skip_stock","slug":"ep_...","reason":"..."}',
+    '  2. Aktifkan lagi episode stok: {"action":"restore_stock","slug":"ep_..."}',
+    '  3. Simpan catatan evaluasi / pembenahan permanen: {"action":"add_eval_note","note":"..."}',
+    '  4. Pause/aktifkan produksi atau publish: {"action":"toggle_produce","enabled":false} / {"action":"toggle_publish","enabled":false}',
+    '  5. Ubah jadwal tayang harian: {"action":"update_schedule","dailyPublishLimit":3,"publishWindowStartHourLocal":8,"publishSlotsLocal":[11,16,20]}',
+    '  6. Tambah topik baru: {"action":"add_topic","topic":"..."}',
+    '  7. Ulangi topik yang gagal / naikkan prioritas antrean: {"action":"retry_topic","slug":"ep_...","priority":1}',
+    '  8. Generate ulang thumbnail profil seragam: {"action":"regenerate_thumbnails","slug":"ep_...","text":"TEKS BESAR 3-6 KATA"} (kosongkan slug untuk semua stok ready)',
+    '  9. EDIT KODE / ATURAN ENGINE / PERBAIKI BUG LANGSUNG VIA ANTIGRAVITY VPS: {"action":"run_agy_engineer","instruction":"tuliskan instruksi teknis lengkap untuk mengubah file/aturan/kode di engine"}',
+    '- Format blok aksi: ```action\\n{"actions":[...]}\\n```',
+    "- WAJIB pakai aksi #9 (`run_agy_engineer`) setiap kali user meminta perubahan kode, aturan visual/durasi di engine, perbaikan bug, atau modifikasi skrip VPS — JANGAN bilang tidak bisa! Kamu sekarang terhubung langsung ke Antigravity CLI VPS.",
+    "- DILARANG KERAS bilang 'sudah diubah/dijalankan' tanpa menyertakan blok ```action```!",
+    "DATA LIVE VPS SAAT INI:",
     JSON.stringify(contextSummary, null, 2),
   ].join("\n\n");
 
@@ -1134,9 +1403,44 @@ async function handleDashboardChat(body) {
     });
   }
 
+  const rawReply = String(res?.content || "(tidak ada jawaban)").trim();
+  const { cleanReply, actions } = extractDashboardActions(rawReply);
+  const executedActions = [];
+
+  for (const act of actions) {
+    if (!act || typeof act.action !== "string") continue;
+    try {
+      const execRes = await handleAutomationAction({ ...act, source: "dashboard_chat" });
+      executedActions.push({ action: act.action, ok: true, result: execRes });
+    } catch (err) {
+      executedActions.push({ action: act.action, ok: false, error: err?.message || String(err) });
+    }
+  }
+
+  const actionSummary =
+    executedActions.length > 0
+      ? "\n\n[Sinkronisasi VPS]\n" +
+        executedActions
+          .map((e) =>
+            e.ok
+              ? `- OK: ${e.action}${e.result?.slug ? ` (${e.result.slug})` : ""}`
+              : `- GAGAL: ${e.action} (${e.error})`
+          )
+          .join("\n")
+      : "";
+
+  const finalReply = `${cleanReply}${actionSummary}`.trim();
+  appendDashboardChatLog({
+    ts: new Date().toISOString(),
+    user: message,
+    reply: finalReply,
+    executedActions,
+  });
+
   return {
     ok: true,
-    reply: String(res?.content || "(tidak ada jawaban)").trim(),
+    reply: finalReply,
+    executedActions,
     model: res?.model || "unknown",
     provider: res?.route?.provider || "unknown",
     usage: res?.usage || null,
@@ -1190,6 +1494,59 @@ const server = http.createServer(async (req, res) => {
       const raw = await readBodyBuffer(req, 512 * 1024);
       const body = JSON.parse(raw.toString("utf8"));
       sendJson(res, 200, await handleAutomationAction(body));
+      return;
+    }
+
+    if (pathname === "/api/delegation/status" && req.method === "GET") {
+      const env = getAutomationEnv();
+      const router = createDelegatedTaskRouter({
+        rootDir: ROOT,
+        env,
+        envFile: AUTOMATION_ENV_FILE,
+      });
+      const checkLiveHealth = urlObj.searchParams.get("refresh") === "1";
+      sendJson(res, 200, await router.getDelegationStatus({ checkLiveHealth }));
+      return;
+    }
+
+    if (pathname === "/api/delegation/dispatch" && req.method === "POST") {
+      const raw = await readBodyBuffer(req, 512 * 1024);
+      const body = JSON.parse(raw.toString("utf8"));
+      const env = getAutomationEnv();
+      const router = createDelegatedTaskRouter({
+        rootDir: ROOT,
+        env,
+        envFile: AUTOMATION_ENV_FILE,
+      });
+      const result = await router.dispatchTask({
+        taskType: body.taskType || "script_writing",
+        title: body.title || "Delegated Task",
+        prompt: body.prompt || "",
+        context: body.context || "",
+        constraints: Array.isArray(body.constraints) ? body.constraints : [],
+        outDir: body.outDir || "",
+        outputFilename: body.outputFilename || "",
+        model: body.model || undefined,
+        autoApprove: body.autoApprove !== false,
+      });
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (pathname === "/api/delegation/review" && req.method === "POST") {
+      const raw = await readBodyBuffer(req, 256 * 1024);
+      const body = JSON.parse(raw.toString("utf8"));
+      const env = getAutomationEnv();
+      const router = createDelegatedTaskRouter({
+        rootDir: ROOT,
+        env,
+        envFile: AUTOMATION_ENV_FILE,
+      });
+      const updated = router.setManualReview(String(body.taskId || ""), {
+        status: body.status === "rejected" ? "rejected" : "approved",
+        note: body.note || "",
+      });
+      sendJson(res, 200, { ok: true, task: updated });
       return;
     }
 

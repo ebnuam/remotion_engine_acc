@@ -17,6 +17,8 @@ import { createTTSRouter } from "./router.mjs";
 import { createAzureSpeechAdapter } from "./providers/azureSpeechAdapter.mjs";
 import { createEdgeTtsAdapter } from "./providers/edgeTtsAdapter.mjs";
 import { createElevenLabsAdapter } from "./providers/elevenLabsAdapter.mjs";
+import { createGeminiTtsAdapter } from "./providers/geminiTtsAdapter.mjs";
+import { createSupertonicAdapter } from "./providers/supertonicAdapter.mjs";
 
 export * from "./errors.mjs";
 export {
@@ -38,6 +40,7 @@ export {
   NORMALIZATION_RULES,
   TEXT_NORMALIZER_VERSION,
   normalizeTextForTTS,
+  sanitizeScriptForVoiceOver,
 } from "./textNormalizer.mjs";
 export {
   DEFAULT_DURATION_WINDOW,
@@ -64,10 +67,12 @@ export { createTTSRouter } from "./router.mjs";
 export { createEdgeTtsAdapter } from "./providers/edgeTtsAdapter.mjs";
 export { buildAzureSsml, createAzureSpeechAdapter, escapeXml } from "./providers/azureSpeechAdapter.mjs";
 export { createElevenLabsAdapter, wrapPcm16MonoToWav } from "./providers/elevenLabsAdapter.mjs";
+export { createGeminiTtsAdapter } from "./providers/geminiTtsAdapter.mjs";
+export { createSupertonicAdapter } from "./providers/supertonicAdapter.mjs";
 
 /**
  * Creates a ready-to-use TTS Router with all built-in providers (`edge_tts`, `azure_speech`,
- * `elevenlabs`) automatically registered and configurable via environment variables.
+ * `elevenlabs`, `supertonic`) automatically registered and configurable via environment variables.
  */
 export function createDefaultTTSRouter(options = {}) {
   const env = options.env ?? process.env;
@@ -91,6 +96,17 @@ export function createDefaultTTSRouter(options = {}) {
       envFile,
       fetchImpl,
       ...(options.elevenLabsOptions || {}),
+    }),
+    [TTS_PROVIDERS.SUPERTONIC]: createSupertonicAdapter({
+      env,
+      envFile,
+      ...(options.supertonicOptions || {}),
+    }),
+    [TTS_PROVIDERS.GEMINI_TTS]: createGeminiTtsAdapter({
+      env,
+      envFile,
+      fetchImpl,
+      ...(options.geminiTtsOptions || {}),
     }),
   };
 

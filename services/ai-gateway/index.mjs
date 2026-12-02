@@ -28,6 +28,18 @@ export {
 } from "./agyCliAdapter.mjs";
 export { createAIRouter } from "./router.mjs";
 export {
+  ANTIGRAVITY_ONLY_TASK_TYPES,
+  DELEGABLE_TASK_TYPES,
+  WORKERS,
+  acquireFileLock,
+  classifyDelegationTask,
+  createDelegatedTaskRouter,
+  loadDelegationLedger,
+  reviewDelegatedResult,
+  saveDelegationLedger,
+  scrubContextForWorker,
+} from "./delegatedWorker.mjs";
+export {
   AI_TIERS,
   DEFAULT_PREMIUM_TASKS,
   DEFAULT_STANDARD_TASKS,
