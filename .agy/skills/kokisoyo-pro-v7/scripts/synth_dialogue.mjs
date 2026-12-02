@@ -161,8 +161,9 @@ async function main() {
   );
   const totalFrames = Math.ceil(totalDur * args.fps) + 9; // crisp 0.3s loop tail
 
-  // Generate subtle warm curiosity BGM bed + mix voice to -14 LUFS stereo AAC
+  // Generate subtle warm curiosity BGM bed + mix voice to -14.2 LUFS stereo AAC (aresample BOTH inputs before amix so ffmpeg never truncates duration!)
   const mixM4a = path.join(pubDir, "audio_mix.m4a");
+  const bedDur = (totalDur + 0.3).toFixed(3);
   execFileSync(
     "ffmpeg",
     [
@@ -172,11 +173,13 @@ async function main() {
       "-f",
       "lavfi",
       "-i",
-      `sine=frequency=196:duration=${(totalDur + 0.5).toFixed(2)},volume=0.012`,
+      `sine=frequency=196:duration=${bedDur},volume=0.015`,
       "-filter_complex",
-      "[0:a]loudnorm=I=-14.5:TP=-1.5:LRA=7[vo];[1:a]lowpass=f=420,afade=t=in:st=0:d=0.4[bed];[vo][bed]amix=inputs=2:duration=first:dropout_transition=0,aformat=channel_layouts=stereo[out]",
+      "[0:a]aresample=48000,apad=pad_dur=0.30,volume=1.0[vo];[1:a]aresample=48000,lowpass=f=380,afade=t=in:st=0:d=0.4[bed];[vo][bed]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14.2:TP=-1.2:LRA=5,aresample=48000,aformat=channel_layouts=stereo[out]",
       "-map",
       "[out]",
+      "-t",
+      bedDur,
       "-c:a",
       "aac",
       "-b:a",
