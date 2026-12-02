@@ -22,9 +22,16 @@ Dokumen ini adalah aturan produksi dan **standar editorial + visual resmi** yang
    - **Shot S02+** kemudian menukik/zoom-in halus (`smootherstep`) mendekat ke karakter dialog di lokasi dan masuk ke cutaway mekanisme 3D detail, lalu di shot terakhir kembali naik ke sudut pandang aerial Frame 0 (loop mulus).
 4. **Sinkron 1:1 Narasi ke Aksi 3D (`sync_beats.py`):**
    - Setiap benda & kata kerja yang diucapkan narator (truk melintas, crane mengangkat segmen, kerikil bulat bergeser, beton retak, hujan mengalir) WAJIB benar-benar dianimasikan di layar persis pada rentang frame kalimat tersebut.
-5. **Durasi Sweet Spot 40–48 Detik & Optimasi CPU VPS:**
+5. **Durasi Sweet Spot 40–48 Detik, Warna Realistis (Anti-Pucet), & Optimasi CPU VPS:**
    - Target padat **40–48 detik (`105–135 kata`)** dengan ending melingkar tanpa outro/subscribe.
-   - Gunakan `<StageDoc3D cinematicPost={false} dofStrength={0} ...>` + **1 single `applyCinematicRig`** (di-tint untuk `golden_hour`) agar render tajam di HP & 2× lebih cepat di CPU VPS.
+   - Warna 3D wajib **kaya, tajam, dan realistis (TIDAK pucat/kusam)**: aspal gelap pekat, dedaunan hijau subur, kontras key-light vs shadow jelas, fog rendah (`0.0017`), dan `<StageDoc3D cinematicPost={false} dofStrength={0} ...>` + **1 single `applyCinematicRig`** (`toneMappingExposure = 1.07`).
+6. **ANTI-HALANG KENDARAAN LEWAT (CAMERA CLEAR-LANE LAW):**
+   - **DILARANG** menempatkan kamera close-up/medium menyeberangi jalur kendaraan aktif (`z = ±4.2`) sehingga mobil/truk melintas di depan lensa dan menutupi/memotong objek hero!
+   - Bila ada kendaraan melintas di dekat subjek, **WAJIB pindahkan POV kamera ke sisi bersih/seberang jalur**, naikkan posisi kamera di atas atap kendaraan (`y >= 3.2m`), atau atur jalur kendaraan agar tidak pernah melintasi antara lensa dan subjek utama.
+7. **ATURAN BERBENAH (EVALUASI MANDIRI WAJIB PASCA-PRODUKSI):**
+   - **Setiap kali 1 video selesai dirender & QA**, sistem WAJIB otomatis menjalankan `runPostEpisodeSelfEvaluation()` (didelegasikan ke AGYBridge Hydrogen, 0 token Neon) untuk menilai visual, audio, pacing, dan bug, lalu mencatat aturan perbaikan konkret langsung ke `out/automation/editorial_notes.json` dan `.agy/skills/kokisoyo-pro-v7/references/ANTI.md` agar episode berikutnya selalu lebih baik secara otomatis.
+8. **Jadwal Produksi & Publish Hemat Token (2 Video/Hari):**
+   - Target harian ditetapkan **2 video/hari** (`dailyPublishLimit: 2`, slot `11:00` & `19:00 WIB`, `maxStock: 6`, `resumeBelowStock: 3`) dengan pembagian kerja AGYBridge Hydrogen (teks/ide/naskah/evaluasi) + Antigravity Neon (3D/visual) + Gemini TTS (`Puck`, rotasi 7 API key di `.env`).
 
 ---
 

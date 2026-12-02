@@ -26,21 +26,22 @@ export const DEFAULT_AUTOMATION_CONFIG = Object.freeze({
   autoPublishEnabled: true,
   autoCleanupPublishedMedia: true,
   produceMode: "agy_custom", // "agy_custom" | "pipeline"
-  maxStock: 10,
-  resumeBelowStock: 5,
-  dailyPublishLimit: 3,
+  maxStock: 6,
+  resumeBelowStock: 3,
+  dailyPublishLimit: 2,
   utcOffsetHours: 7,
   publishWindowStartHourLocal: 8,
-  publishSlotsLocal: [11, 16, 20],
-  minPublishGapMinutes: 150,
+  publishSlotsLocal: [11, 19],
+  minPublishGapMinutes: 180,
   primeHourLocal: 19,
   primeMinuteLocal: 0,
   enableHumanJitter: true,
   minLeadMinutes: 45,
   minElevenLabsChars: 1400,
+  ttsProvider: "gemini_tts",
   ttsFallbackProvider: "supertonic",
   agyModel: "gemini-4-neon-high",
-  agyTimeoutMs: 18_000_000, // 5 hours max per episode (coding + 2-3h 1080p render)
+  agyTimeoutMs: 18_000_000, // 5 hours max per episode (coding + 1.5h 1080p render)
 });
 
 export function defaultQueueState() {

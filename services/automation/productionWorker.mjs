@@ -38,6 +38,7 @@ import {
   pickNextQueuedTopic,
   registerStockItem,
   sanitizeSlug,
+  saveEditorialNotes,
   saveQueueState,
   shouldProduceMore,
 } from "./stockQueue.mjs";
@@ -555,7 +556,7 @@ export function buildHeadlessAgyPrompt({
     "3. WAJIB pakai **`StageDoc3D`** DENGAN PROPS **`cinematicPost={false}`**, **`dofStrength={0}`**, **`gradePreset=\"day\"`**, **`hookTitle`** (2 baris tegas putih-kuning dari `thumbnailHeadline`), dan **`<ShortsSafeLabel />`** untuk label 2-4 kata aman UI Shorts.",
     "4. DUNIA BERLAPIS & SINGLE LIGHT RIG: Panggil `createLayeredEngineeringBackdrop()` (1 baris membangun langit, bukit, gedung, jalan, mobil & truk kargo, scaffolding, pekerja aktif) + `createDetailedTruck()` / `createArticulatedTowerCrane()` jika narasi menyebut truk/crane. Buat **HANYA 1** `applyCinematicRig(scene, 'day_outdoor', { shadowExtent: 34 })` lalu re-tint warnanya untuk `golden_hour`.",
     "5. ALUR KAMERA AERIAL -> ZOOM-IN & SINKRON 1:1 NARASI KE ANIMASI 3D: Shot S01 WAJIB membuka dari sudut pandang luas/atas (aerial establishing) agar seluruh lingkungan & topik langsung jelas, lalu S02 zoom-in mendekat ke karakter/objek. Jika ada dialog karakter (`dialogue_timings.json`), gerakkan `rig.face.mouth` dengan audio-driven lip-sync sesuai rentang frame pembicara. Setiap benda & aksi yang disebut narator WAJIB benar-benar dianimasikan di layar tepat saat kalimat itu diucapkan! Shot terakhir kembali ke pose aerial Frame 0 (loop).",
-    "6. ZERO-BUG STRICT: Gunakan `interpolateCameraPose()` (`smootherstep`). Saat memanggil `applyCameraSightlineGuard()`, JANGAN masukkan objek hero target ke `occluders` (hanya halangan eksternal!). Pekerja/barrier WAJIB di trotoar (`|z| >= 9.6`) atau median (`z = 0`), JANGAN di jalur mobil (`z = ±4.2`). Semua objek wajib `snapToGround()`, NOL `ConeGeometry`, NOL T-pose, Frame 0 cerah & hero penuh.",
+    "6. ZERO-BUG STRICT & ANTI-HALANG KENDARAAN: Gunakan `interpolateCameraPose()` (`smootherstep`). Saat memanggil `applyCameraSightlineGuard()`, JANGAN masukkan objek hero target ke `occluders` (hanya halangan eksternal!). **DILARANG kamera close-up/medium ditempatkan menyeberangi jalur kendaraan (`z = ±4.2`) sehingga mobil/truk lewat di depan lensa menutupi objek!** Pindahkan POV kamera ke sisi bersih/seberang jalur, naikkan kamera di atas atap kendaraan (`y >= 3.2m`), atau geser/tahan kendaraan di lane depan kamera saat shot close-up! Pekerja/barrier WAJIB di trotoar (`|z| >= 9.6`) atau median (`z = 0`). Warna 3D wajib kaya & realistis (TIDAK pucat/kusam). Semua objek wajib `snapToGround()`, NOL `ConeGeometry`, NOL T-pose, Frame 0 cerah & hero penuh.",
     "",
     "LANGKAH SUPER HEMAT TOKEN (TARGET 6-10 TOOL CALLS):",
     `1. Baca HANYA \`.agy/skills/kokisoyo-pro-v7/references/api-cheatsheet.md\`, \`${outDir}/shots.json\`, \`${outDir}/blueprint.json\`, dan \`${outDir}/beats.json\` (jika ada).`,
@@ -566,6 +567,99 @@ export function buildHeadlessAgyPrompt({
     `6. Tulis \`${outDir}/render_meta.json\` berisi \`{"entry":"${srcDir}/index.ts","compositionId":"${compositionId}","totalFrames":${totalFrames},"audioFile":"${publicAudioRelPath}"}\`.`,
     "7. STOP DI SINI — JANGAN jalankan `npx remotion render` full 1080p dan JANGAN upload YouTube (Node.js worker akan merender 1080p & QA otomatis dengan 0 token!).",
   ].join("\n");
+}
+
+/**
+ * Stage E ("ATURAN BERBENAH" — Mandatory Post-Episode Self-Evaluation via AGYBridge Hydrogen, 0 Neon tokens):
+ * After every rendered video passes QA, automatically critiques `qa/report.md` + `visionQa` and writes
+ * concrete next-episode improvement rules into `editorial_notes.json` and `.agy/skills/kokisoyo-pro-v7/references/ANTI.md`.
+ */
+export async function runPostEpisodeSelfEvaluation({
+  rootDir,
+  statePath,
+  slug,
+  topic,
+  outDir,
+  visionQa = null,
+  reportPath = "",
+  env = process.env,
+  envFile = undefined,
+  router = undefined,
+} = {}) {
+  const aiRouter = router || createAIRouter({ env, envFile });
+  const qaText = reportPath && fs.existsSync(reportPath)
+    ? fs.readFileSync(reportPath, "utf8").slice(0, 2200)
+    : "(no qa report)";
+  const vSummary = visionQa
+    ? `score=${visionQa.score}, critical=${visionQa.criticalCount}, summary=${visionQa.summary || "-"}`
+    : "(vision qa skipped)";
+
+  const evalPrompt = [
+    `ATURAN BERBENAH Kok Iso Yo?: Evaluasi episode yang baru selesai dirender "${slug}" (topik: "${topic}").`,
+    `Ringkasan Vision QA: ${vSummary}`,
+    `Laporan QA Video/Audio:\n${qaText}`,
+    "Berikan evaluasi singkat dan tajam sebagai Owner/Creative Director: identifikasi 1-2 kelemahan teknis/visual/pacing/warna/kamera (mis. kendaraan menutupi lensa, warna pucat, shot terlalu gelap/cepat, atau audio silence) dan tulis 1 aturan perbaikan konkret untuk episode berikutnya.",
+    'Kembalikan HANYA JSON valid: {"score":8.5,"weaknesses":["..."],"nextEpisodeRule":"1 kalimat aturan konkret untuk episode berikutnya","antiMdLine":"- `<slug>`: temuan -> dampak -> perbaikan permanen"}',
+  ].join("\n\n");
+
+  let parsed = null;
+  for (const model of [
+    env.AI_DELEGATED_MODEL || "gemini-4-hydrogen-high",
+    "gemini-4-hydrogen-medium",
+    "gemini-2.5-flash",
+  ]) {
+    try {
+      const res = await aiRouter.chatCompletion({
+        task: "post_copy",
+        model,
+        messages: [{ role: "user", content: evalPrompt }],
+        temperature: 0.3,
+      });
+      parsed = extractJsonObject(res?.content);
+      if (parsed && parsed.nextEpisodeRule) break;
+    } catch {
+      // Try next AGYBridge model
+    }
+  }
+
+  if (!parsed || !parsed.nextEpisodeRule) {
+    return { ok: false, skipped: true };
+  }
+
+  fs.writeFileSync(
+    path.join(outDir, "post_eval.json"),
+    JSON.stringify({ slug, evaluatedAt: new Date().toISOString(), ...parsed }, null, 2),
+    "utf8"
+  );
+
+  // Persist into editorial_notes.json so the NEXT episode automatically inherits this improvement!
+  if (statePath) {
+    const notesPath = getEditorialNotesPath(statePath);
+    const notes = loadEditorialNotes(notesPath);
+    const ruleText = `[AUTO-EVAL ${slug}] ${String(parsed.nextEpisodeRule).trim()}`;
+    notes.evaluationNotes = [
+      ...(notes.evaluationNotes || []).slice(-11),
+      {
+        id: `auto_eval_${Date.now()}`,
+        text: ruleText,
+        createdAt: new Date().toISOString(),
+        source: "agybridge_post_eval",
+      },
+    ];
+    saveEditorialNotes(notesPath, notes);
+  }
+
+  // Append permanent lesson to skill ANTI.md
+  const antiPath = path.join(rootDir, ".agy", "skills", "kokisoyo-pro-v7", "references", "ANTI.md");
+  if (fs.existsSync(antiPath) && parsed.antiMdLine) {
+    const line = String(parsed.antiMdLine).trim();
+    const cur = fs.readFileSync(antiPath, "utf8");
+    if (line && !cur.includes(slug)) {
+      fs.appendFileSync(antiPath, `\n${line.startsWith("-") ? line : `- ${line}`}\n`, "utf8");
+    }
+  }
+
+  return { ok: true, evaluation: parsed };
 }
 
 export async function renderAndQaEpisode({
@@ -931,6 +1025,24 @@ export async function produceNextEpisode({
       } catch (thumbErr) {
         console.warn(`[Worker] Uniform thumbnail generator warning for ${topicItem.slug}: ${thumbErr?.message || thumbErr}`);
       }
+    }
+
+    // Stage E ("ATURAN BERBENAH" — Mandatory Post-Episode Self-Evaluation via AGYBridge Hydrogen!)
+    try {
+      await runPostEpisodeSelfEvaluation({
+        rootDir,
+        statePath,
+        slug: topicItem.slug,
+        topic: topicItem.topic,
+        outDir,
+        visionQa,
+        reportPath: path.join(outDir, "qa", "report.md"),
+        env: mergedEnv,
+        envFile,
+        router,
+      });
+    } catch (evalErr) {
+      console.warn(`[PostEval] Non-fatal self-evaluation warning for ${topicItem.slug}: ${evalErr?.message || evalErr}`);
     }
 
     // Reload fresh queue_state from disk so concurrent dashboard/user edits during 1-2h render are NEVER overwritten!

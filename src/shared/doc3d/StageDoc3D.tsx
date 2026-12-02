@@ -97,7 +97,7 @@ const DocInner: React.FC<DocInnerProps> = ({
 
   useLayoutEffect(() => {
     gl.toneMapping = cinematicPost ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = 1.02;
+    gl.toneMappingExposure = 1.07;
     gl.outputColorSpace = THREE.SRGBColorSpace;
     gl.shadowMap.enabled = true;
     gl.shadowMap.type = THREE.PCFSoftShadowMap;

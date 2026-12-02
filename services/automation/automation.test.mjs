@@ -90,8 +90,10 @@ test("shouldProduceMore enforces maxStock pause and resumeBelowStock hysteresis"
   assert.equal(state.productionPausedByStock, false);
 });
 
-test("canPublishToday enforces WIB upload window, publish cooldown, and dailyPublishLimit=3", () => {
+test("canPublishToday enforces WIB upload window, publish cooldown, and dailyPublishLimit", () => {
   const state = loadQueueState("/tmp/nonexistent-kokisoyo-state.json");
+  state.config.dailyPublishLimit = 3;
+  state.config.minPublishGapMinutes = 150;
   state.stock = [{ slug: "ep1", status: "ready" }];
 
   // 06:00 WIB = 23:00 UTC prev day (before 08:00 WIB window)

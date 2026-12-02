@@ -595,10 +595,10 @@ export function createReactionBubble(
 export function createOrganicTree(scale = 1.0, seed = 1): THREE.Group {
   const g = new THREE.Group();
   const trunkMat = createPbrMaterial("warm_wood", { color: 0x6e4e34, roughness: 0.86 });
-  // 3-tone sunlit cinematic foliage palette
-  const topLeafMat = new THREE.MeshStandardMaterial({ color: 0x67a84f, roughness: 0.78, metalness: 0.02, envMapIntensity: 0.55 });
-  const midLeafMat = new THREE.MeshStandardMaterial({ color: seed % 2 === 0 ? 0x488a42 : 0x529647, roughness: 0.80, metalness: 0.02, envMapIntensity: 0.5 });
-  const botLeafMat = new THREE.MeshStandardMaterial({ color: 0x346b35, roughness: 0.84, metalness: 0.02, envMapIntensity: 0.45 });
+  // Rich natural sunlit foliage palette (vibrant realistic greens, never pale/washed-out)
+  const topLeafMat = new THREE.MeshStandardMaterial({ color: 0x529c3a, roughness: 0.76, metalness: 0.02, envMapIntensity: 0.55 });
+  const midLeafMat = new THREE.MeshStandardMaterial({ color: seed % 2 === 0 ? 0x387d31 : 0x418a36, roughness: 0.78, metalness: 0.02, envMapIntensity: 0.5 });
+  const botLeafMat = new THREE.MeshStandardMaterial({ color: 0x265c26, roughness: 0.82, metalness: 0.02, envMapIntensity: 0.45 });
 
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.34, 2.9, 12), trunkMat);
   trunk.position.y = 1.45;
@@ -806,9 +806,9 @@ export function createRealCityStreet(opts: {
   const omitFrontSideProps = Boolean(opts.omitFrontSideProps);
   const group = new THREE.Group();
 
-  const groundMat = createPbrMaterial("cast_concrete", { color: 0xc8ced4, roughness: 0.84, repeat: [20, 12] });
-  const grassMat = new THREE.MeshStandardMaterial({ color: 0x5c9e4c, roughness: 0.90, metalness: 0.02 });
-  const roadMat = createPbrMaterial("asphalt", { color: 0x3b414a, roughness: 0.86, repeat: [18, 4] });
+  const groundMat = createPbrMaterial("cast_concrete", { color: 0xbac2ca, roughness: 0.84, repeat: [20, 12] });
+  const grassMat = new THREE.MeshStandardMaterial({ color: 0x438a36, roughness: 0.88, metalness: 0.02 });
+  const roadMat = createPbrMaterial("asphalt", { color: 0x2b313a, roughness: 0.86, repeat: [18, 4] });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.55 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x262c35, roughness: 0.78 });
   const steelMat = createPbrMaterial("brushed_steel", { color: 0xa4b0bc, roughness: 0.32, metalness: 0.78 });
